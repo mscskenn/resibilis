@@ -31,15 +31,35 @@ test('Delivery groups size rows by stock and ignores wholly blank placeholders',
   assert.equal(review.units[0].sizes[1].unfinished, '');
 });
 
-test('an incomplete stock or size row produces a field error', () => {
+test('flags invalid values while allowing blank fields for handwriting', () => {
   const draft: DeliveryDraft = createDraft('delivery');
   const stock = draft.stocks[0];
   stock.sizes[0].quantity = '-2';
   const issues = reviewDraft(draft).issues;
   assert.ok(issues.company);
-  assert.ok(issues[`stock-${stock.id}-stock`]);
-  assert.ok(issues[`size-${stock.sizes[0].id}-size`]);
   assert.ok(issues[`size-${stock.sizes[0].id}-quantity`]);
+  draft.details.company = 'CTG Garments';
+  stock.sizes[0].quantity = '';
+  stock.dr = '00100';
+  assert.deepEqual(reviewDraft(draft).issues, {});
+  assert.equal(reviewDraft(draft).units.length, 1);
+  draft.details.date = '0000-01-01';
+  assert.ok(reviewDraft(draft).issues.date);
+});
+
+test('resolves Fung catalog spellings and kids sizes while rejecting unknown choices', () => {
+  const draft = createDraft('counter');
+  draft.details.company = 'Fung’s Garments';
+  Object.assign(draft.items[0], { description: 'a5 kids body basic t-shirt white', size: '8', amount: '0' });
+  const review = reviewDraft(draft);
+  assert.deepEqual(review.issues, {});
+  assert.equal(review.units[0].item.description, 'A5 Kids Body Basic T-Shirt White');
+  assert.equal(review.units[0].item.size, '#8');
+  assert.equal(review.units[0].accepted, 0n);
+  draft.items[0].size = 'XS';
+  assert.ok(reviewDraft(draft).issues[`item-${draft.items[0].id}-size`]);
+  draft.items[0].description = 'Unknown';
+  assert.ok(reviewDraft(draft).issues[`item-${draft.items[0].id}-description`]);
 });
 
 test('Counter rounds half a cent up and counts the accepted override once', () => {

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { companies, type Draft } from '../receipts.ts';
+import { companies, maxReceiptBatch, type Draft } from '../receipts.ts';
 import { getSavedPdf, IssuanceError, issueReceiptBatch, listReceiptHistory, type ReceiptDatabase } from './issuance.ts';
 import { PdfLayoutError } from './receipt-pdf.ts';
 import { workspaceHeader } from '../workspace-access.ts';
@@ -85,8 +85,8 @@ function isTextFields(value: Record<string, unknown>, fields: string[]) {
   return fields.every((field) => typeof value[field] === 'string' && value[field].length <= 2048);
 }
 
-function isRows(value: unknown, fields: string[], check?: (row: Record<string, unknown>) => boolean): boolean {
-  return Array.isArray(value) && value.length > 0 && value.length <= 100 && value.every((row: unknown) => {
+function isRows(value: unknown, fields: string[], limit: number, check?: (row: Record<string, unknown>) => boolean): boolean {
+  return Array.isArray(value) && value.length > 0 && value.length <= limit && value.every((row: unknown) => {
     return isObject(row) && typeof row.id === 'string' && uuidFormat.test(row.id) && isTextFields(row, fields) && (!check || check(row));
   }) && new Set(value.map((row) => row.id)).size === value.length;
 }
@@ -97,9 +97,9 @@ function isDraft(value: unknown): value is Draft {
   if (!isObject(details) || !isTextFields(details, ['company', 'from', 'date', 'receivedBy'])) return false;
   if (details.company !== '' && !companies.some((company) => company === details.company)) return false;
   if (value.type === 'delivery') {
-    return isRows(value.stocks, ['stock', 'c', 'dr'], (stock) => isRows(stock.sizes, ['size', 'quantity', 'sacks', 'unfinished']));
+    return isRows(value.stocks, ['stock', 'c', 'dr'], maxReceiptBatch, (stock) => isRows(stock.sizes, ['size', 'quantity', 'sacks', 'unfinished'], 7));
   }
-  return value.type === 'counter' && isRows(value.items, ['description', 'size', 'c', 'dr', 'quantity', 'price', 'amount']);
+  return value.type === 'counter' && isRows(value.items, ['description', 'size', 'c', 'dr', 'quantity', 'price', 'amount'], maxReceiptBatch);
 }
 
 export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig, verifyGoogle: VerifyGoogle) {
@@ -172,9 +172,17 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
     if ((path === '/api/receipts' || expectedWorkspace !== null) && expectedWorkspace !== owner) {
       throw new RequestError(401, 'Your workspace session changed. Sign in to continue.');
     }
-    if (path === '/api/receipts' && method === 'GET') return json(await listReceiptHistory(database, owner));
+    if (path === '/api/receipts' && method === 'GET') {
+      if (!url.searchParams.has('page')) return json(await listReceiptHistory(database, owner));
+      const after = url.searchParams.get('after');
+      if (after !== null && !uuidFormat.test(after)) throw new RequestError(400, 'Invalid History page.');
+      const pageSize = 24;
+      const rows = await listReceiptHistory(database, owner, { limit: pageSize + 1, after });
+      const entries = rows.slice(0, pageSize);
+      return json({ entries, next: rows.length > pageSize ? entries.at(-1)?.id : null });
+    }
     if (path === '/api/receipts' && method === 'POST') {
-      const data = await readJson(request, 256 * 1024);
+      const data = await readJson(request, 2 * 1024 * 1024);
       if (!isObject(data) || typeof data.issueKey !== 'string' || !isDraft(data.draft)) throw new RequestError(422, 'Check the receipt details and items.');
       return json(await issueReceiptBatch(database, owner, data.draft, data.issueKey));
     }

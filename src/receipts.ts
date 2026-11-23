@@ -1,4 +1,7 @@
-export const companies = ['Fung’s Garments', 'CTG Garments'] as const;
+import { catalogProduct, catalogSize, catalogSizes, fungCompany } from './catalog.ts';
+
+export const companies = [fungCompany, 'CTG Garments', 'Fung’s Garments'] as const;
+export const maxReceiptBatch = 750;
 export type ReceiptType = 'delivery' | 'counter';
 
 export interface Details {
@@ -99,10 +102,11 @@ export function hasEdits(draft: Draft, baseline: Details) {
     || (draft.type === 'delivery' ? draft.stocks.some(stockHasData) : draft.items.some(itemHasData));
 }
 
-function decimal(value: string, places: number): bigint | undefined {
-  const parts = /^(\d+)(?:\.(\d+))?$|^\.(\d+)$/.exec(value.trim());
+export function parseReceiptDecimal(value: string, places: number): bigint | undefined {
+  const numeric = value.trim().replace(/^[₱$]\s*/, '');
+  const parts = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d*))?$|^\.(\d+)$/.exec(numeric);
   if (!parts) return undefined;
-  const whole = parts[1] ?? '0';
+  const whole = parts[1]?.replaceAll(',', '') ?? '0';
   const fraction = parts[2] ?? parts[3] ?? '';
   if (fraction.length > places) return undefined;
   return BigInt(whole + fraction.padEnd(places, '0'));
@@ -118,22 +122,22 @@ function formatDecimal(value: bigint, places: number, trim = false) {
 export const formatMoney = (value: bigint) => formatDecimal(value, 2);
 export const formatQuantity = (value: bigint) => formatDecimal(value, 3, true);
 export function normalizeMoney(value: string) {
-  const cents = decimal(value, 2);
+  const cents = parseReceiptDecimal(value, 2);
   return cents === undefined ? value : formatMoney(cents);
 }
 
-export function counterAmounts(item: CounterItem) {
-  const quantity = decimal(item.quantity, 3);
-  const price = decimal(item.price, 2);
-  const calculated = quantity !== undefined && quantity > 0n && price !== undefined
+export function counterAmounts(item: Pick<CounterItem, 'quantity' | 'price' | 'amount'>) {
+  const quantity = parseReceiptDecimal(item.quantity, 3);
+  const price = parseReceiptDecimal(item.price, 2);
+  const calculated = quantity !== undefined && price !== undefined
     ? (quantity * price + 500n) / 1000n : undefined;
-  const accepted = item.amount.trim() ? decimal(item.amount, 2) : calculated;
+  const accepted = item.amount.trim() ? parseReceiptDecimal(item.amount, 2) : calculated;
   const overridden = calculated !== undefined && accepted !== undefined && calculated !== accepted;
   return { calculated, accepted, overridden };
 }
 
 function validDate(value: string) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && calendarDate(new Date(`${value}T12:00:00`)) === value;
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') && calendarDate(new Date(`${value}T12:00:00`)) === value;
 }
 
 export function validateDetails(details: Details): Issues {
@@ -145,27 +149,38 @@ export function validateDetails(details: Details): Issues {
 }
 
 function validateQuantity(value: string, key: string, issues: Issues) {
-  const quantity = decimal(value, 3);
-  if (quantity === undefined || quantity === 0n) {
-    issues[key] = 'Enter a positive quantity with up to three decimal places.';
+  const quantity = parseReceiptDecimal(value, 3);
+  if (value.trim() && quantity === undefined) {
+    issues[key] = 'Enter a non-negative quantity with up to three decimal places.';
   }
   return quantity ?? 0n;
 }
 
+function isFungCompany(company: Details['company']) {
+  return company === fungCompany || company === 'Fung’s Garments';
+}
+
+function validateCatalogSize(size: string, product: string | undefined, key: string, issues: Issues) {
+  if (!product || !size.trim()) return size;
+  const selected = catalogSize(catalogSizes(product), size);
+  if (!selected) issues[key] = 'Choose a size from the list for this product.';
+  return selected || size;
+}
+
 function deliveryReview(draft: DeliveryDraft, issues: Issues) {
-  const units = draft.stocks.filter(stockHasData).map((stock) => {
-    const key = `stock-${stock.id}-stock`;
-    if (!stock.stock.trim()) issues[key] = 'Enter a stock number.';
-    const sizes = stock.sizes.filter(sizeHasData);
+  const catalog = isFungCompany(draft.details.company);
+  const units = draft.stocks.filter(stockHasData).map((entry) => {
+    const product = catalog ? catalogProduct(entry.stock) : undefined;
+    if (catalog && !product) issues[`stock-${entry.id}-stock`] = 'Choose a Fung’s Garments product for Stock#.';
     let quantityTotal = 0n;
-    if (!sizes.length) issues[`size-${stock.sizes[0].id}-size`] = 'Add at least one size.';
-    for (const row of sizes) {
+    const sizes = entry.sizes.filter(sizeHasData).map((row) => {
       const prefix = `size-${row.id}`;
-      if (!row.size.trim()) issues[`${prefix}-size`] = 'Enter a size.';
       quantityTotal += validateQuantity(row.quantity, `${prefix}-quantity`, issues);
-      if (row.sacks.trim() && decimal(row.sacks, 0) === undefined) issues[`${prefix}-sacks`] = 'Enter a whole number or leave blank.';
-      if (row.unfinished.trim() && decimal(row.unfinished, 0) === undefined) issues[`${prefix}-unfinished`] = 'Enter a whole number or leave blank.';
-    }
+      if (row.sacks.trim() && parseReceiptDecimal(row.sacks, 0) === undefined) issues[`${prefix}-sacks`] = 'Enter a whole number or leave blank.';
+      if (row.unfinished.trim() && parseReceiptDecimal(row.unfinished, 0) === undefined) issues[`${prefix}-unfinished`] = 'Enter a whole number or leave blank.';
+      return { ...row, size: validateCatalogSize(row.size, product, `${prefix}-size`, issues) };
+    });
+    const stock = { ...entry, stock: product ?? entry.stock };
     return { stock, sizes, quantityTotal };
   });
   if (!units.length) issues[`stock-${draft.stocks[0].id}-stock`] = 'Add at least one stock.';
@@ -173,16 +188,19 @@ function deliveryReview(draft: DeliveryDraft, issues: Issues) {
 }
 
 function counterReview(draft: CounterDraft, issues: Issues) {
+  const catalog = isFungCompany(draft.details.company);
   let amountTotal = 0n;
-  const units = draft.items.filter(itemHasData).map((item) => {
-    const prefix = `item-${item.id}`;
-    if (!item.description.trim()) issues[`${prefix}-description`] = 'Enter a description.';
-    if (!item.size.trim()) issues[`${prefix}-size`] = 'Enter a size.';
+  const units = draft.items.filter(itemHasData).map((entry) => {
+    const prefix = `item-${entry.id}`;
+    const product = catalog ? catalogProduct(entry.description) : undefined;
+    if (catalog && !product) issues[`${prefix}-description`] = 'Choose a Fung’s Garments product for Description.';
+    const size = validateCatalogSize(entry.size, product, `${prefix}-size`, issues);
+    const item = { ...entry, description: product ?? entry.description, size };
     validateQuantity(item.quantity, `${prefix}-quantity`, issues);
-    if (decimal(item.price, 2) === undefined) issues[`${prefix}-price`] = 'Enter a non-negative price with up to two decimals.';
+    if (item.price.trim() && parseReceiptDecimal(item.price, 2) === undefined) issues[`${prefix}-price`] = 'Enter a non-negative price with up to two decimals.';
     const amounts = counterAmounts(item);
     if (item.amount.trim() && amounts.accepted === undefined) issues[`${prefix}-amount`] = 'Enter a non-negative amount with up to two decimals.';
-    if (amounts.accepted !== undefined && amounts.calculated !== undefined) amountTotal += amounts.accepted;
+    if (amounts.accepted !== undefined) amountTotal += amounts.accepted;
     return { item, ...amounts };
   });
   if (!units.length) issues[`item-${draft.items[0].id}-description`] = 'Add at least one item.';
@@ -194,5 +212,8 @@ export function reviewDraft(draft: CounterDraft): ReturnType<typeof counterRevie
 export function reviewDraft(draft: Draft): ReturnType<typeof deliveryReview> | ReturnType<typeof counterReview>;
 export function reviewDraft(draft: Draft) {
   const issues = validateDetails(draft.details);
+  if ((draft.type === 'delivery' ? draft.stocks.filter(stockHasData) : draft.items.filter(itemHasData)).length > maxReceiptBatch) {
+    issues.items = `Print up to ${maxReceiptBatch} receipts at a time.`;
+  }
   return draft.type === 'delivery' ? deliveryReview(draft, issues) : counterReview(draft, issues);
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { createDraft, createItem, createSize, type Draft } from '../src/receipts.ts';
@@ -7,7 +7,7 @@ import { prepareReceiptPdf, PdfLayoutError } from '../src/server/receipt-pdf.ts'
 
 function sampleDelivery() {
   const draft = createDraft('delivery', new Date(2026, 10, 23));
-  draft.details.company = 'Fung’s Garments';
+  draft.details.company = 'CTG Garments';
   draft.details.from = 'Joël Moscosa';
   draft.details.receivedBy = 'María Peña';
   Object.assign(draft.stocks[0], { stock: '00042', c: '00123', dr: '004567' });
@@ -52,8 +52,7 @@ test('a prepared batch requires one distinct number from its series per receipt'
   }
 });
 
-test('the receipt values embed the complete font glyph data required by the renderer', async () => {
-  const source = import.meta.resolve('@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf');
+test('the receipt values embed the complete font from the pinned v31 design', async () => {
   const prepared = await prepareReceiptPdf(sampleDelivery());
   const doc = await PDFDocument.load(await prepared.render(['D901']));
   const resources = doc.getPage(0).node.Resources();
@@ -63,8 +62,8 @@ test('the receipt values embed the complete font glyph data required by the rend
   const descendants = valueFont.lookup(PDFName.of('DescendantFonts'), PDFArray);
   const descriptor = descendants.lookup(0, PDFDict).lookup(PDFName.of('FontDescriptor'), PDFDict);
   const embedded = descriptor.lookup(PDFName.of('FontFile2'), PDFRawStream);
-  const original = await readFile(new URL(source));
-  assert.equal(Buffer.compare(Buffer.from(decodePDFRawStream(embedded).decode()), original), 0);
+  const digest = createHash('sha256').update(decodePDFRawStream(embedded).decode()).digest('hex');
+  assert.equal(digest, '89c3c497f618fdaa0b2d1e98fef93582f28c71debd2c4a8cdf41f190ced2909d');
 });
 
 test('an eighth size row is rejected during preparation with the stock field identified', async () => {
@@ -87,6 +86,14 @@ test('a description exceeding the printable area produces a field-level error', 
     assert.equal(error.field, `item-${draft.items[0].id}-description`);
     return true;
   });
+});
+
+test('a long unbroken description that fits across two lines can be printed', async () => {
+  const draft = sampleCounter(1);
+  draft.items[0].description = 'W'.repeat(24);
+  const prepared = await prepareReceiptPdf(draft);
+  const doc = await PDFDocument.load(await prepared.render(['C001']));
+  assert.equal(doc.getPageCount(), 1);
 });
 
 test('editing the original draft after preparation cannot change the prepared receipt count', async () => {

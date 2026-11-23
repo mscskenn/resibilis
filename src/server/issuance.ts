@@ -75,12 +75,12 @@ function snapshotDraft(draft: Draft) {
     ? review.units.map(({ stock, sizes, quantityTotal }) => ({
         details, stock: stock.stock, c: stock.c, dr: stock.dr,
         sizes: sizes.map(({ size, quantity, unfinished, sacks }) => ({ size, quantity, unfinished, sacks })),
-        quantityTotal: formatQuantity(quantityTotal),
+        quantityTotal: sizes.some(({ quantity }) => quantity.trim()) ? formatQuantity(quantityTotal) : '',
       }))
     : review.units.map(({ item, accepted, calculated }) => ({
         details, description: item.description, size: item.size, c: item.c, dr: item.dr,
-        quantity: item.quantity, price: normalizeMoney(item.price), amount: formatMoney(accepted!),
-        calculatedAmount: formatMoney(calculated!),
+        quantity: item.quantity, price: normalizeMoney(item.price), amount: accepted === undefined ? '' : formatMoney(accepted),
+        calculatedAmount: calculated === undefined ? '' : formatMoney(calculated),
       }));
   return { type: review.type, units };
 }
@@ -129,7 +129,7 @@ export async function issueReceiptBatch(database: ReceiptDatabase, ownerId: stri
 
     const id = randomUUID();
     const { date, company } = stableDraft.details;
-    const filename = `ResiBilis-${numbers[0]}${numbers.length > 1 ? `-${numbers.at(-1)}` : ''}.pdf`;
+    const filename = `${type}-receipt${numbers.length > 1 ? 's' : ''}-${numbers[0]}.pdf`;
     const digest = checksum(bytes);
     const { rows: [{ savedAt }] } = await connection.query<{ savedAt: string }>(`INSERT INTO receipt_exports
       (id, owner_id, receipt_type, receipt_date, company, pdf, checksum, filename, template_version, issue_key, input_checksum, page_count)
@@ -149,10 +149,12 @@ export async function issueReceiptBatch(database: ReceiptDatabase, ownerId: stri
   });
 }
 
-export async function listReceiptHistory(database: ReceiptConnection, ownerId: string): Promise<ReceiptExport[]> {
+export async function listReceiptHistory(database: ReceiptConnection, ownerId: string, page?: { limit: number; after: string | null }): Promise<ReceiptExport[]> {
   const { rows } = await database.query<ReceiptExport>(`SELECT ${exportColumns}
     FROM receipt_exports e JOIN issued_receipts r ON r.export_id = e.id
-    WHERE e.owner_id = $1 GROUP BY e.id ORDER BY e.created_at DESC, e.id DESC`, [ownerId]);
+    WHERE e.owner_id = $1 AND ($2::uuid IS NULL OR (e.created_at, e.id) < (
+      SELECT created_at, id FROM receipt_exports WHERE owner_id = $1 AND id = $2
+    )) GROUP BY e.id ORDER BY e.created_at DESC, e.id DESC LIMIT $3`, [ownerId, page?.after ?? null, page?.limit ?? null]);
   return rows;
 }
 

@@ -1,28 +1,53 @@
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, PrintScaling, rgb, type PDFFont } from 'pdf-lib';
-import { displayDate, formatMoney, formatQuantity, normalizeMoney, reviewDraft, type Details, type Draft, type ReceiptType } from '../receipts.ts';
+import { displayDate, formatMoney, formatQuantity, reviewDraft, type Details, type Draft, type ReceiptType } from '../receipts.ts';
 
-export const receiptTemplateVersion = 'a4-v1';
+export const receiptTemplateVersion = 'a4-v31';
 
-const a4 = { width: 595.2756, height: 841.8898 };
-const secondSlot = 407.9449;
-const cut = a4.height / 2;
-const maxReceipts = 100;
+const receiptsPerSheet = 2;
+const secondSlot = 407.945;
+const maxReceipts = 750;
 const maxDeliveryRows = 7;
-const fontPath = createRequire(import.meta.url).resolve('@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf');
+const fontPath = new URL('./templates/NotoSans-Regular.ttf', import.meta.url);
 const templates = {
   delivery: new URL('./templates/delivery_receipt.pdf', import.meta.url),
   counter: new URL('./templates/counter_receipt.pdf', import.meta.url),
 };
 
-const positions = {
-  delivery: { numberLeft: 472.5, dateLeft: 452.7, companyLeft: 111.3, companyY: 84, fromY: 110, receivedY: 391.9 },
-  counter: { numberLeft: 477.4, dateLeft: 440.7, companyLeft: 56.2, companyY: 110, fromY: 84, receivedY: 371.9 },
-};
-
+type Rule = readonly [left: number, baseline: number, right: number];
+type Box = readonly [left: number, top: number, right: number, bottom: number];
+type PrintValue = readonly [field: string, label: string, value: string];
+type Alignment = 'left' | 'center' | 'right';
 type Text = { value: string; x: number; baseline: number; size: number };
+
+// The coordinates are measured from the upper-left corner of the v31 A4 template.
+const layouts = {
+  delivery: {
+    boundaries: [38, 216.64, 270.64, 449.28, 503.28, 557.28],
+    rowTop: 169,
+    rowHeight: 22.99,
+    signature: [408.28, 391.94, 553.28],
+    total: [334.64, 329.94, 449.28, 357.94],
+    number: [472.54, 44, 563.28],
+    date: [452.70, 66, 563.28],
+    company: [111.33, 84, 412],
+    from: [71.32, 110, 412],
+    c: [440.96, 84, 563.28],
+    dr: [448.12, 110, 563.28],
+  },
+  counter: {
+    boundaries: [32, 164, 214, 272, 333, 401, 465, 563.28],
+    rowTop: 148,
+    rowHeight: 22.5,
+    signature: [408.28, 371.94, 553.28],
+    total: [465, 313.5, 563.28, 338.5],
+    number: [477.36, 44, 563.28],
+    date: [440.70, 66, 563.28],
+    from: [71.32, 84, 412],
+    company: [56.21, 110, 412],
+  },
+} as const;
 
 export class PdfLayoutError extends Error {
   readonly field: string;
@@ -40,111 +65,152 @@ export interface PreparedReceiptPdf {
   render(receiptNumbers: readonly string[]): Promise<Uint8Array>;
 }
 
+function wrapWords(words: readonly string[], fits: (text: string) => boolean, maxLines: number) {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const proposed = line ? `${line} ${word}` : word;
+    if (fits(proposed)) {
+      line = proposed;
+      continue;
+    }
+    if (line) lines.push(line);
+    if (lines.length >= maxLines) return undefined;
+    line = word;
+    if (fits(word)) continue;
+    if (maxLines === 1) return undefined;
+
+    line = '';
+    for (const character of word) {
+      if (line && !fits(line + character)) {
+        lines.push(line);
+        if (lines.length >= maxLines) return undefined;
+        line = '';
+      }
+      line += character;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.every(fits) ? lines : undefined;
+}
+
 class ReceiptLayout {
   private readonly font: PDFFont;
-  private readonly characters: Set<number>;
+  private readonly characters: ReadonlySet<number>;
   readonly text: Text[] = [];
 
-  constructor(font: PDFFont) {
+  constructor(font: PDFFont, characters: ReadonlySet<number>) {
     this.font = font;
-    this.characters = new Set(font.getCharacterSet());
+    this.characters = characters;
   }
 
-  line(field: string, label: string, value: string, left: number, right: number, baseline: number, align: 'left' | 'center' | 'right' = 'left', size = 10) {
+  private place([field, label, value]: PrintValue, left: number, baseline: number, width: number, align: Alignment, initial: number, maxLines = 1) {
     if (!value.trim()) return;
-    const printable = this.printable(field, label, value, false);
-    const width = this.font.widthOfTextAtSize(printable, size);
-    if (width > right - left) throw new PdfLayoutError(field, `${label} is too long for the printed receipt.`);
-    const x = align === 'right' ? right - width : align === 'center' ? (left + right - width) / 2 : left;
-    this.text.push({ value: printable, x, baseline, size });
-  }
-
-  description(field: string, value: string) {
-    const label = 'Description';
-    const left = 36;
-    const right = 160;
-    const size = 9;
-    const lines: string[] = [];
-    for (const paragraph of this.printable(field, label, value, true).split('\n')) {
-      let line = '';
-      for (const word of paragraph.trim().split(/\s+/u)) {
-        const proposed = line ? `${line} ${word}` : word;
-        if (line && this.font.widthOfTextAtSize(proposed, size) > right - left) {
-          lines.push(line);
-          line = word;
-        } else {
-          line = proposed;
-        }
-      }
-      lines.push(line);
-    }
-    if (lines.length > 2) throw new PdfLayoutError(field, 'Description is too long for the printed receipt. Shorten it to fit two lines.');
-    const firstBaseline = lines.length === 1 ? 162.5 : 157.75;
-    lines.forEach((line, index) => this.line(field, label, line, left, right, firstBaseline + index * 9.5, 'left', size));
-  }
-
-  private printable(field: string, label: string, value: string, allowNewline: boolean) {
-    const printable = value.replace(/\r\n?/g, '\n').normalize('NFC');
+    const printable = value.trim().replace(/\r\n?/g, '\n').normalize('NFC');
     for (const character of printable) {
-      if (allowNewline && character === '\n') continue;
+      if (maxLines > 1 && character === '\n') continue;
       const code = character.codePointAt(0)!;
       if (code < 32 || (code >= 127 && code < 160) || !this.characters.has(code)) {
         throw new PdfLayoutError(field, `${label} contains a character the PDF cannot print.`);
       }
     }
-    return printable;
+
+    const words = printable.split(/\s+/u);
+    for (let size = initial; size >= 5; size -= 0.5) {
+      const lines = wrapWords(words, (line) => this.font.widthOfTextAtSize(line, size) <= width, maxLines);
+      if (!lines) continue;
+      for (const [index, line] of lines.entries()) {
+        const remaining = width - this.font.widthOfTextAtSize(line, size);
+        const x = left + (align === 'right' ? remaining : align === 'center' ? remaining / 2 : 0);
+        this.text.push({ value: line, x, baseline: baseline + (index - (lines.length - 1) / 2) * (size + 2), size });
+      }
+      return;
+    }
+    throw new PdfLayoutError(field, `${label} is too long for the print template. Shorten it or split it across rows.`);
+  }
+
+  header(value: PrintValue, [left, baseline, right]: Rule, align: Alignment = 'left') {
+    this.place(value, left + 2, baseline - 3, right - left - 4, align, 10);
+  }
+
+  row(type: ReceiptType, index: number, cells: readonly PrintValue[]) {
+    const { boundaries, rowTop, rowHeight } = layouts[type];
+    const baseline = rowTop + rowHeight * (index + 0.5) + 3;
+    cells.forEach((cell, column) => {
+      const left = boundaries[column];
+      const right = boundaries[column + 1];
+      const first = column === 0;
+      const align = first ? 'left' : type === 'counter' && column >= 5 ? 'right' : 'center';
+      this.place(cell, left + 5, baseline, right - left - 10, align, first ? 8.5 : 9, first ? 2 : 1);
+    });
+  }
+
+  total(value: PrintValue, [left, top, right, bottom]: Box) {
+    this.place(value, left + 5, (top + bottom) / 2 + 3, right - left - 10, 'right', 10);
   }
 }
 
 function sharedDetails(layout: ReceiptLayout, type: ReceiptType, details: Details) {
-  const place = positions[type];
-  layout.line('company', 'Company', details.company, place.companyLeft + 2, 410, place.companyY - 2.5);
-  layout.line('from', 'From', details.from, 73.3, 410, place.fromY - 2.5);
-  layout.line('date', 'Date', displayDate(details.date), place.dateLeft + 2, 561.3, 63.5);
-  layout.line('received-by', 'Received By', details.receivedBy, 410.3, 551.3, place.receivedY - 2.5, 'center');
+  const positions = layouts[type];
+  if (type === 'delivery') {
+    layout.header(['company', 'Company', details.company], positions.company);
+    layout.header(['from', 'From', details.from], positions.from);
+  } else {
+    layout.header(['from', 'From', details.from], positions.from);
+    layout.header(['company', 'Company', details.company], positions.company);
+  }
+  layout.header(['date', 'Date', displayDate(details.date)], positions.date);
+  layout.header(['received-by', 'Received By', details.receivedBy], positions.signature, 'center');
 }
 
 function layoutReceipts(draft: Draft, review: ReturnType<typeof reviewDraft>, font: PDFFont): Text[][] {
+  const characters = new Set(font.getCharacterSet());
   if (review.type === 'delivery') {
+    const positions = layouts.delivery;
     return review.units.map(({ stock, sizes, quantityTotal }) => {
-      const layout = new ReceiptLayout(font);
+      const layout = new ReceiptLayout(font, characters);
       const prefix = `stock-${stock.id}`;
       const stockField = `${prefix}-stock`;
       if (sizes.length > maxDeliveryRows) {
         throw new PdfLayoutError(stockField, `Stock ${stock.stock} has more than 7 size rows. The Delivery template fits 7 size rows per receipt.`);
       }
       sharedDetails(layout, 'delivery', draft.details);
-      layout.line(`${prefix}-c`, 'C#', stock.c, 443, 561.3, 81.5);
-      layout.line(`${prefix}-dr`, 'DR#', stock.dr, 450.1, 561.3, 107.5);
-      layout.line(stockField, 'Stock#', stock.stock, 43, 211.6, 184);
+      layout.header([`${prefix}-c`, 'C#', stock.c], positions.c);
+      layout.header([`${prefix}-dr`, 'DR#', stock.dr], positions.dr);
+      const stockCell: PrintValue = [stockField, 'Stock#', stock.stock];
+      if (!sizes.length) layout.row('delivery', 0, [stockCell]);
       sizes.forEach((row, index) => {
-        const y = 184 + index * 23;
         const id = `size-${row.id}`;
-        layout.line(`${id}-size`, 'Size', row.size, 220.6, 266.6, y, 'center');
-        layout.line(`${id}-quantity`, 'Quantity', row.quantity, 275.6, 444.3, y, 'right');
-        layout.line(`${id}-unfinished`, 'No. of Unfinished', row.unfinished, 453.3, 499.3, y, 'right');
-        layout.line(`${id}-sacks`, 'No. of Sacks', row.sacks, 507.3, 553.3, y, 'right');
+        layout.row('delivery', index, [
+          index === 0 ? stockCell : [stockField, 'Stock#', ''],
+          [`${id}-size`, 'Size', row.size],
+          [`${id}-quantity`, 'Quantity', row.quantity],
+          [`${id}-sacks`, 'No. of Sacks', row.sacks],
+          [`${id}-unfinished`, 'No. of Unfinished', row.unfinished],
+        ]);
       });
-      layout.line(stockField, 'Total quantity', formatQuantity(quantityTotal), 339.6, 444.3, 347.4, 'right');
+      const quantities = sizes.map(({ quantity }) => quantity.trim()).filter(Boolean);
+      const total = quantities.length > 1 ? formatQuantity(quantityTotal) : quantities[0] ?? '';
+      layout.total([stockField, 'Total quantity', total], positions.total);
       return layout.text;
     });
   }
 
   return review.units.map(({ item, accepted }) => {
-    const layout = new ReceiptLayout(font);
+    const layout = new ReceiptLayout(font, characters);
     const id = `item-${item.id}`;
-    if (accepted === undefined) throw new PdfLayoutError(`${id}-amount`, 'Enter a valid amount.');
+    const total = accepted === undefined ? '' : formatMoney(accepted);
     sharedDetails(layout, 'counter', draft.details);
-    const amount = formatMoney(accepted);
-    const row = 162.5;
-    layout.description(`${id}-description`, item.description);
-    layout.line(`${id}-size`, 'Size', item.size, 168, 210, row, 'center');
-    layout.line(`${id}-c`, 'C#', item.c, 218, 268, row, 'center');
-    layout.line(`${id}-dr`, 'DR#', item.dr, 276, 329, row, 'center');
-    layout.line(`${id}-quantity`, 'Quantity', item.quantity, 338, 396, row, 'right');
-    layout.line(`${id}-price`, 'Price', normalizeMoney(item.price), 406, 460, row, 'right');
-    layout.line(`${id}-amount`, 'Amount', amount, 470, 558.3, row, 'right');
-    layout.line(`${id}-amount`, 'Total amount', amount, 470, 558.3, 329.5, 'right');
+    layout.row('counter', 0, [
+      [`${id}-description`, 'Description', item.description],
+      [`${id}-size`, 'Size', item.size],
+      [`${id}-c`, 'C#', item.c],
+      [`${id}-dr`, 'DR#', item.dr],
+      [`${id}-quantity`, 'Quantity', item.quantity],
+      [`${id}-price`, 'Price', item.price],
+      [`${id}-amount`, 'Amount', item.amount.trim() || total],
+    ]);
+    layout.total([`${id}-amount`, 'Total amount', total], layouts.counter.total);
     return layout.text;
   });
 }
@@ -153,7 +219,8 @@ export async function prepareReceiptPdf(draft: Draft): Promise<PreparedReceiptPd
   const review = reviewDraft(draft);
   const invalid = Object.entries(review.issues)[0];
   if (invalid) throw new PdfLayoutError(invalid[0], invalid[1]);
-  if (review.units.length > maxReceipts) throw new PdfLayoutError('items', `Generate up to ${maxReceipts} receipts per batch.`);
+  if (!review.units.length) throw new PdfLayoutError('items', 'Add at least one stock or item to create a receipt.');
+  if (review.units.length > maxReceipts) throw new PdfLayoutError('items', `Print up to ${maxReceipts} receipts at a time.`);
 
   const type = draft.type;
   const [template, fontBytes] = await Promise.all([readFile(templates[type]), readFile(fontPath)]);
@@ -163,7 +230,7 @@ export async function prepareReceiptPdf(draft: Draft): Promise<PreparedReceiptPd
   const receipts = layoutReceipts(draft, review, font);
   return {
     receiptCount: receipts.length,
-    pageCount: Math.ceil(receipts.length / 2),
+    pageCount: Math.ceil(receipts.length / receiptsPerSheet),
     render: (numbers) => renderReceiptPdf(type, template, fontBytes, receipts, numbers),
   };
 }
@@ -178,30 +245,26 @@ async function renderReceiptPdf(type: ReceiptType, template: Uint8Array, fontByt
   }
 
   const pdf = await PDFDocument.create();
-  pdf.setTitle(`ResiBilis ${type === 'delivery' ? 'Delivery' : 'Counter'} Receipts`);
+  pdf.setTitle(`${type === 'delivery' ? 'Delivery' : 'Counter'} Receipt ${assigned[0]}`);
+  pdf.setCreator('ResiBilis');
   pdf.catalog.getOrCreateViewerPreferences().setPrintScaling(PrintScaling.None);
   pdf.registerFontkit(fontkit);
-  // The fontkit subset drops glyph outlines from this TrueType font in PDF viewers.
+  // Embed the complete pinned font to retain printable outlines across viewers.
   const font = await pdf.embedFont(fontBytes);
+  const characters = new Set(font.getCharacterSet());
   const [source] = (await PDFDocument.load(template)).getPages();
-  const fullBackground = receipts.length > 1 ? await pdf.embedPage(source) : undefined;
-  // The single-slot background includes the cut guide through its bottom edge.
-  const upperBackground = receipts.length % 2 ? await pdf.embedPage(source, {
-    left: 0, right: a4.width, top: a4.height, bottom: cut - 1,
-  }) : undefined;
-  const ink = rgb(0.13, 0.17, 0.22);
+  const { width, height } = source.getSize();
+  const background = await pdf.embedPage(source);
+  const ink = rgb(0.10, 0.17, 0.22);
 
-  for (let index = 0; index < receipts.length; index += 2) {
-    const page = pdf.addPage([a4.width, a4.height]);
-    const paired = index + 1 < receipts.length;
-    const background = paired ? fullBackground! : upperBackground!;
-    page.drawPage(background, { x: 0, y: paired ? 0 : cut - 1 });
-    for (let slot = 0; slot < (paired ? 2 : 1); slot++) {
-      const offset = slot * secondSlot;
-      const number = new ReceiptLayout(font);
-      number.line('receipt-number', 'Receipt number', assigned[index + slot], positions[type].numberLeft + 2, 561.3, 41.5);
-      for (const { value, x, baseline, size } of [...number.text, ...receipts[index + slot]]) {
-        page.drawText(value, { x, y: a4.height - baseline - offset, size, font, color: ink });
+  for (let index = 0; index < receipts.length; index += receiptsPerSheet) {
+    const page = pdf.addPage([width, height]);
+    page.drawPage(background, { x: 0, y: 0 });
+    for (const [slot, receipt] of receipts.slice(index, index + receiptsPerSheet).entries()) {
+      const number = new ReceiptLayout(font, characters);
+      number.header(['receipt-number', 'Receipt number', assigned[index + slot]], layouts[type].number);
+      for (const { value, x, baseline, size } of [...number.text, ...receipt]) {
+        page.drawText(value, { x, y: height - baseline - slot * secondSlot, size, font, color: ink });
       }
     }
   }

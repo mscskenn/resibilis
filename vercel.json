@@ -3,14 +3,15 @@
   "git": { "deploymentEnabled": { "main": false } },
   "functions": {
     "api/index.ts": {
-      "includeFiles": "{src/server/templates/*.pdf,node_modules/@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf}"
+      "includeFiles": "{src/server/templates/*.pdf,src/server/templates/NotoSans-Regular.ttf}"
     }
   },
   "rewrites": [
     { "source": "/api/challenge", "destination": "/api?endpoint=challenge" },
     { "source": "/api/session", "destination": "/api?endpoint=session" },
     { "source": "/api/receipts", "destination": "/api?endpoint=receipts" },
-    { "source": "/api/pdf/:id", "destination": "/api?endpoint=pdf/:id" }
+    { "source": "/api/pdf/:id", "destination": "/api?endpoint=pdf/:id" },
+    { "source": "/honor-x9c", "destination": "/honor-x9c.html" }
   ],
   "headers": [
     { "source": "/", "headers": [{ "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }] }
