@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vite/
+.npm-cache/
+.vercel/
+.vercel-cli/
+.env*
+!.env.example

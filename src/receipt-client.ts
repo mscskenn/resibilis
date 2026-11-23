@@ -1,0 +1,39 @@
+import type { Draft } from './receipts.ts';
+import type { ReceiptExport } from './server/issuance.ts';
+
+export class ReceiptRequestError extends Error {
+  readonly status: number;
+  readonly field?: string;
+
+  constructor(status: number, message: string, field?: string) {
+    super(message);
+    this.status = status;
+    this.field = field;
+  }
+}
+
+async function request(path: string, init?: RequestInit) {
+  const response = await fetch(path, { ...init, cache: 'no-store', credentials: 'same-origin' });
+  if (response.ok) return response;
+  const body = await response.json().catch(() => ({})) as { message?: string; field?: string };
+  throw new ReceiptRequestError(response.status, body.message || 'The request didn’t finish. Try again.', body.field);
+}
+
+function post(body: object): RequestInit {
+  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+export const receiptClient = {
+  async session(): Promise<{ authenticated: boolean }> { return (await request('/api/session')).json(); },
+  async challenge(): Promise<{ clientId: string; nonce: string }> { return (await request('/api/challenge', { method: 'POST' })).json(); },
+  async signIn(credential: string) { await request('/api/session', post({ credential })); },
+  async signOut() { await request('/api/session', { method: 'DELETE' }); },
+  async issue(draft: Draft, issueKey: string): Promise<ReceiptExport> { return (await request('/api/receipts', post({ draft, issueKey }))).json(); },
+  async history(): Promise<ReceiptExport[]> { return (await request('/api/receipts')).json(); },
+  async pdf(id: string, signal: AbortSignal) { return (await request(pdfUrl(id), { signal })).blob(); },
+};
+
+export function pdfUrl(id: string, download = false) {
+  const path = `/api/pdf/${encodeURIComponent(id)}`;
+  return download ? `${path}?download=1` : path;
+}

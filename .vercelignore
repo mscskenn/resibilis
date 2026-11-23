@@ -1,0 +1,10 @@
+.git/
+.vercel/
+.vercel-cli/
+.npm-cache/
+.vite/
+dist/
+node_modules/
+.env*
+tests/
+docs/
