@@ -29,11 +29,22 @@ export async function workspaceForIdentity(connection: ReceiptConnection, identi
   if (!identity.emailVerified) return inviteDenied('google-email-unverified');
 
   const tokenHash = hash(inviteToken);
+  const email = identity.email.trim().toLowerCase();
   const { rows: [invite] } = await connection.query<{ redeemedOwnerId: string | null; emailMatches: boolean; active: boolean }>(`SELECT
     redeemed_owner_id AS "redeemedOwnerId", email = $2 AS "emailMatches", expires_at > clock_timestamp() AS active
     FROM workspace_invites WHERE token_hash = $1 FOR UPDATE`,
-    [tokenHash, identity.email.trim().toLowerCase()]);
-  if (!invite) return inviteDenied('invite-not-found');
+    [tokenHash, email]);
+  if (!invite) {
+    if (process.env.VERCEL_ENV === 'preview') {
+      const { rows: [probe] } = await connection.query<{ database: string; role: string; schema: string; pending: boolean }>(`SELECT
+        current_database() AS database, current_user AS role, current_schema() AS schema,
+        EXISTS (SELECT 1 FROM workspace_invites WHERE email = $1 AND redeemed_owner_id IS NULL AND expires_at > clock_timestamp()) AS pending`, [email]);
+      const host = URL.parse(process.env.DATABASE_URL ?? '')?.hostname.replace('-pooler.', '.');
+      const fingerprint = hash(JSON.stringify([host, probe.database, probe.role, probe.schema])).slice(0, 12);
+      console.warn(`Workspace invitation lookup: database=${fingerprint} pending=${probe.pending}`);
+    }
+    return inviteDenied('invite-not-found');
+  }
   if (!invite.active) return inviteDenied('invite-expired');
   if (!invite.emailMatches) return inviteDenied('email-mismatch');
   if (invite.redeemedOwnerId) {
