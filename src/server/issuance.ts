@@ -52,15 +52,17 @@ export async function provisionReceiptOwner(database: ReceiptDatabase, googleSub
   for (const next of [firstUnused.delivery, firstUnused.counter]) {
     if (next < 1n || next >= maxSequence) throw new Error('Enter a valid first unused sequence for each receipt type.');
   }
-  return database.transaction(async (connection) => {
-    await connection.query('INSERT INTO receipt_owners (id, google_subject) VALUES ($1, $2) ON CONFLICT (google_subject) DO NOTHING',
-      [randomUUID(), googleSubject]);
-    const { rows: [{ id }] } = await connection.query<{ id: string }>('SELECT id FROM receipt_owners WHERE google_subject = $1', [googleSubject]);
-    await connection.query(`INSERT INTO receipt_series (owner_id, receipt_type, next_sequence)
-      VALUES ($1, 'delivery', $2), ($1, 'counter', $3) ON CONFLICT (owner_id, receipt_type) DO NOTHING`,
-      [id, firstUnused.delivery.toString(), firstUnused.counter.toString()]);
-    return id;
-  });
+  return database.transaction((connection) => initializeReceiptOwner(connection, googleSubject, firstUnused));
+}
+
+export async function initializeReceiptOwner(connection: ReceiptConnection, googleSubject: string, firstUnused: Record<ReceiptType, bigint>) {
+  await connection.query('INSERT INTO receipt_owners (id, google_subject) VALUES ($1, $2) ON CONFLICT (google_subject) DO NOTHING',
+    [randomUUID(), googleSubject]);
+  const { rows: [{ id }] } = await connection.query<{ id: string }>('SELECT id FROM receipt_owners WHERE google_subject = $1', [googleSubject]);
+  await connection.query(`INSERT INTO receipt_series (owner_id, receipt_type, next_sequence)
+    VALUES ($1, 'delivery', $2), ($1, 'counter', $3) ON CONFLICT (owner_id, receipt_type) DO NOTHING`,
+    [id, firstUnused.delivery.toString(), firstUnused.counter.toString()]);
+  return id;
 }
 
 function snapshotDraft(draft: Draft) {

@@ -2,9 +2,11 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { companies, type Draft } from '../receipts.ts';
 import { getSavedPdf, IssuanceError, issueReceiptBatch, listReceiptHistory, type ReceiptDatabase } from './issuance.ts';
 import { PdfLayoutError } from './receipt-pdf.ts';
+import { workspaceHeader } from '../workspace-access.ts';
+import { workspaceForIdentity } from './workspace-invites.ts';
 
-export type OwnerConfig = { origin: string; clientId: string; googleSubject: string; secret: string };
-export type VerifyGoogle = (credential: string) => Promise<{ sub: string; nonce?: string }>;
+export type OwnerConfig = { origin: string; clientId: string; secret: string };
+export type VerifyGoogle = (credential: string) => Promise<{ sub: string; nonce?: string; email?: string; emailVerified?: boolean }>;
 
 const challengeSeconds = 5 * 60;
 const sessionSeconds = 8 * 60 * 60;
@@ -112,10 +114,8 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
   async function ownerForRequest(request: Request) {
     const token = cookieValue(request, sessionName);
     if (!tokenFormat.test(token)) return undefined;
-    const { rows: [owner] } = await database.query<{ id: string }>(`SELECT s.owner_id AS id
-      FROM owner_sessions s JOIN receipt_owners o ON o.id = s.owner_id
-      WHERE s.token_hash = $1 AND s.expires_at > clock_timestamp() AND s.revoked_at IS NULL AND o.google_subject = $2`,
-      [hash(token), config.googleSubject]);
+    const { rows: [owner] } = await database.query<{ id: string }>(`SELECT owner_id AS id FROM owner_sessions
+      WHERE token_hash = $1 AND expires_at > clock_timestamp() AND revoked_at IS NULL`, [hash(token)]);
     return owner?.id;
   }
 
@@ -125,17 +125,23 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
     const data = await readJson(request, 16_384);
     if (!isObject(data) || typeof data.credential !== 'string' || !data.credential) throw new RequestError(400, 'Sign-in didn’t finish. Try again.');
     const identity = await verifyGoogle(data.credential).catch(() => undefined);
-    if (!identity || identity.nonce !== nonce) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
-    if (identity.sub !== config.googleSubject) throw new RequestError(403, 'This account does not have access.');
+    if (!identity?.sub || identity.nonce !== nonce) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
     const token = randomToken();
-    const { rows: [session] } = await database.query(`INSERT INTO owner_sessions (token_hash, challenge_hash, owner_id, expires_at)
-      SELECT $1, $2, id, clock_timestamp() + make_interval(secs => $3) FROM receipt_owners WHERE google_subject = $4
-      ON CONFLICT (challenge_hash) DO NOTHING RETURNING owner_id`, [hash(token), hash(nonce), sessionSeconds, identity.sub]);
-    if (!session) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
+    const workspaceId = await database.transaction(async (connection) => {
+      const owner = await workspaceForIdentity(connection, identity, data.inviteToken);
+      if (!owner) throw new RequestError(403, data.inviteToken === undefined
+        ? 'This account does not have access. Open your invitation link to join.'
+        : 'This invitation could not be used. Sign in with the invited Google email or ask for a new link.');
+      const { rows: [session] } = await connection.query(`INSERT INTO owner_sessions (token_hash, challenge_hash, owner_id, expires_at)
+        VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4))
+        ON CONFLICT (challenge_hash) DO NOTHING RETURNING owner_id`, [hash(token), hash(nonce), owner, sessionSeconds]);
+      if (!session) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
+      return owner;
+    });
     const headers = new Headers();
     headers.append('Set-Cookie', cookie(sessionName, token, sessionSeconds));
     headers.append('Set-Cookie', cookie(challengeName, '', 0));
-    return json({ authenticated: true }, 200, headers);
+    return json({ authenticated: true, workspaceId }, 200, headers);
   }
 
   async function route(request: Request) {
@@ -152,14 +158,20 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
     }
     if (path === '/api/session' && method === 'POST') return signIn(request);
     if (path === '/api/session' && method === 'DELETE') {
+      const owner = await ownerForRequest(request);
+      if (owner && request.headers.get(workspaceHeader) !== owner) throw new RequestError(401, 'Your workspace session changed. Sign in to continue.');
       const token = cookieValue(request, sessionName);
-      if (tokenFormat.test(token)) await database.query('UPDATE owner_sessions SET revoked_at = clock_timestamp() WHERE token_hash = $1 AND revoked_at IS NULL', [hash(token)]);
+      if (owner) await database.query('UPDATE owner_sessions SET revoked_at = clock_timestamp() WHERE token_hash = $1 AND owner_id = $2 AND revoked_at IS NULL', [hash(token), owner]);
       return new Response(null, { status: 204, headers: { ...privateHeaders, 'Set-Cookie': cookie(sessionName, '', 0) } });
     }
 
     const owner = await ownerForRequest(request);
-    if (path === '/api/session' && method === 'GET') return json({ authenticated: Boolean(owner) });
+    if (path === '/api/session' && method === 'GET') return json(owner ? { authenticated: true, workspaceId: owner } : { authenticated: false });
     if (!owner) throw new RequestError(401, 'Your session expired. Sign in to continue.');
+    const expectedWorkspace = request.headers.get(workspaceHeader);
+    if ((path === '/api/receipts' || expectedWorkspace !== null) && expectedWorkspace !== owner) {
+      throw new RequestError(401, 'Your workspace session changed. Sign in to continue.');
+    }
     if (path === '/api/receipts' && method === 'GET') return json(await listReceiptHistory(database, owner));
     if (path === '/api/receipts' && method === 'POST') {
       const data = await readJson(request, 256 * 1024);

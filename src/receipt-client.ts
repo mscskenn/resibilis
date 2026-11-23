@@ -1,5 +1,6 @@
 import type { Draft } from './receipts.ts';
 import type { ReceiptExport } from './server/issuance.ts';
+import { workspaceHeader, type WorkspaceSession } from './workspace-access.ts';
 
 export class ReceiptRequestError extends Error {
   readonly status: number;
@@ -19,18 +20,26 @@ async function request(path: string, init?: RequestInit) {
   throw new ReceiptRequestError(response.status, body.message || 'The request didn’t finish. Try again.', body.field);
 }
 
-function post(body: object): RequestInit {
-  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+function post(body: object, headers: Record<string, string> = {}): RequestInit {
+  return { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) };
 }
 
 export const receiptClient = {
-  async session(): Promise<{ authenticated: boolean }> { return (await request('/api/session')).json(); },
+  async session(): Promise<WorkspaceSession> { return (await request('/api/session')).json(); },
   async challenge(): Promise<{ clientId: string; nonce: string }> { return (await request('/api/challenge', { method: 'POST' })).json(); },
-  async signIn(credential: string) { await request('/api/session', post({ credential })); },
-  async signOut() { await request('/api/session', { method: 'DELETE' }); },
-  async issue(draft: Draft, issueKey: string): Promise<ReceiptExport> { return (await request('/api/receipts', post({ draft, issueKey }))).json(); },
-  async history(): Promise<ReceiptExport[]> { return (await request('/api/receipts')).json(); },
-  async pdf(id: string, signal: AbortSignal) { return (await request(pdfUrl(id), { signal })).blob(); },
+  async signIn(credential: string, inviteToken?: string): Promise<{ authenticated: true; workspaceId: string }> {
+    return (await request('/api/session', post({ credential, inviteToken }))).json();
+  },
+  async signOut(workspaceId: string) { await request('/api/session', { method: 'DELETE', headers: { [workspaceHeader]: workspaceId } }); },
+  async issue(draft: Draft, issueKey: string, workspaceId: string): Promise<ReceiptExport> {
+    return (await request('/api/receipts', post({ draft, issueKey }, { [workspaceHeader]: workspaceId }))).json();
+  },
+  async history(workspaceId: string): Promise<ReceiptExport[]> {
+    return (await request('/api/receipts', { headers: { [workspaceHeader]: workspaceId } })).json();
+  },
+  async pdf(id: string, signal: AbortSignal, workspaceId: string) {
+    return (await request(pdfUrl(id), { signal, headers: { [workspaceHeader]: workspaceId } })).blob();
+  },
 };
 
 export function pdfUrl(id: string, download = false) {

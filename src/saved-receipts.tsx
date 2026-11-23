@@ -12,7 +12,8 @@ function savedTime(instant: string) {
   return new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(instant));
 }
 
-export function ReceiptHistory({ onClose, onOpen, onExpire }: {
+export function ReceiptHistory({ workspaceId, onClose, onOpen, onExpire }: {
+  workspaceId: string;
   onClose: () => void;
   onOpen: (entry: ReceiptExport, print?: boolean) => void;
   onExpire: () => void;
@@ -35,13 +36,13 @@ export function ReceiptHistory({ onClose, onOpen, onExpire }: {
 
   useEffect(() => {
     let active = true;
-    receiptClient.history().then((result) => { if (active) setEntries(result); }).catch((error) => {
+    receiptClient.history(workspaceId).then((result) => { if (active) setEntries(result); }).catch((error) => {
       if (!active) return;
       if (error instanceof ReceiptRequestError && error.status === 401) { onClose(); onExpire(); }
       else setFailed(true);
     });
     return () => { active = false; };
-  }, [attempt, onClose, onExpire]);
+  }, [attempt, onClose, onExpire, workspaceId]);
 
   return (
     <dialog className="history-dialog" ref={dialog} aria-labelledby="history-heading" onCancel={(event) => { event.preventDefault(); onClose(); }}>
@@ -64,8 +65,9 @@ export function ReceiptHistory({ onClose, onOpen, onExpire }: {
   );
 }
 
-export function SavedPdf({ entry, onBack, onExpire, printOnOpen }: {
+export function SavedPdf({ entry, workspaceId, onBack, onExpire, printOnOpen }: {
   entry: ReceiptExport;
+  workspaceId: string;
   onBack: () => void;
   onExpire: () => void;
   printOnOpen?: boolean;
@@ -82,7 +84,7 @@ export function SavedPdf({ entry, onBack, onExpire, printOnOpen }: {
   useEffect(() => {
     const abort = new AbortController();
     let objectUrl = '';
-    receiptClient.pdf(entry.id, abort.signal).then((blob) => {
+    receiptClient.pdf(entry.id, abort.signal, workspaceId).then((blob) => {
       if (abort.signal.aborted) return;
       objectUrl = URL.createObjectURL(blob);
       setUrl(objectUrl);
@@ -92,7 +94,7 @@ export function SavedPdf({ entry, onBack, onExpire, printOnOpen }: {
       else setError('Couldn’t open the PDF.');
     });
     return () => { abort.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [entry.id, attempt, onExpire]);
+  }, [entry.id, attempt, onExpire, workspaceId]);
 
   function print() {
     try {

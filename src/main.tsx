@@ -14,7 +14,7 @@ import './styles.css';
 const steps = ['Details', 'Items', 'Review'] as const;
 type Step = (typeof steps)[number];
 type Confirmation = { heading: string; action: string; run: () => void };
-type Access = { expire: () => void; signOut: () => Promise<void> };
+type Access = { workspaceId: string; active: boolean; expire: () => void; signOut: () => Promise<void> };
 
 function useItemView() {
   const [choice, setChoice] = useState<ItemView>();
@@ -169,7 +169,7 @@ function App({ access }: { access?: Access }) {
     setIssueError(undefined);
     setStatus('Generating and saving PDF…');
     try {
-      operation.export = await receiptClient.issue(draft, operation.key);
+      operation.export = await receiptClient.issue(draft, operation.key, access.workspaceId);
       setViewer({ entry: operation.export });
     } catch (error) {
       if (error instanceof ReceiptRequestError && error.status === 401) access.expire();
@@ -196,7 +196,7 @@ function App({ access }: { access?: Access }) {
   if (issueError?.field) issues[issueError.field] = issueError.message;
   const issueCount = Object.keys(issues).length;
 
-  if (viewer && access) return <SavedPdf entry={viewer.entry} printOnOpen={viewer.print} onBack={() => setViewer(undefined)} onExpire={access.expire} />;
+  if (viewer && access) return <SavedPdf entry={viewer.entry} workspaceId={access.workspaceId} printOnOpen={viewer.print} onBack={() => setViewer(undefined)} onExpire={access.expire} />;
 
   return (
     <>
@@ -245,8 +245,8 @@ function App({ access }: { access?: Access }) {
           <p className="status" role="status">{status}</p>
         </form>
       </main>
-      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
-      {history && access && <ReceiptHistory onClose={closeHistory} onOpen={(entry, print) => setViewer({ entry, print })} onExpire={access.expire} />}
+      {confirm && (!access || access.active) && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
+      {history && access?.active && <ReceiptHistory workspaceId={access.workspaceId} onClose={closeHistory} onOpen={(entry, print) => setViewer({ entry, print })} onExpire={access.expire} />}
     </>
   );
 }

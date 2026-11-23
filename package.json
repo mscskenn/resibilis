@@ -13,6 +13,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "identify:owner": "node scripts/identify-google-owner.ts",
     "setup:owner": "node --env-file-if-exists=.env.local scripts/provision-owner.ts",
+    "invite:workspace": "node --env-file-if-exists=.env.local scripts/invite-workspace.ts",
     "test": "node --test tests/*.test.ts"
   },
   "devDependencies": {

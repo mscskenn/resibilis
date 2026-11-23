@@ -6,8 +6,8 @@ import { createReceiptApi } from '../src/server/receipt-api.ts';
 let handler: ReturnType<typeof createReceiptApi> | undefined;
 
 function configure() {
-  const { DATABASE_URL, RESIBILIS_ORIGIN, RESIBILIS_GOOGLE_CLIENT_ID, RESIBILIS_GOOGLE_SUBJECT, RESIBILIS_SESSION_SECRET } = process.env;
-  if (!DATABASE_URL || !RESIBILIS_ORIGIN || !RESIBILIS_GOOGLE_CLIENT_ID || !RESIBILIS_GOOGLE_SUBJECT || (RESIBILIS_SESSION_SECRET?.length ?? 0) < 32) {
+  const { DATABASE_URL, RESIBILIS_ORIGIN, RESIBILIS_GOOGLE_CLIENT_ID, RESIBILIS_SESSION_SECRET } = process.env;
+  if (!DATABASE_URL || !RESIBILIS_ORIGIN || !RESIBILIS_GOOGLE_CLIENT_ID || (RESIBILIS_SESSION_SECRET?.length ?? 0) < 32) {
     return undefined;
   }
   const origin = URL.parse(RESIBILIS_ORIGIN);
@@ -19,13 +19,13 @@ function configure() {
   const database = postgresReceipts(new Pool({ connectionString: DATABASE_URL, max: 4, connectionTimeoutMillis: 5000 }));
   return createReceiptApi(database, {
     origin: RESIBILIS_ORIGIN, clientId: RESIBILIS_GOOGLE_CLIENT_ID,
-    googleSubject: RESIBILIS_GOOGLE_SUBJECT, secret: RESIBILIS_SESSION_SECRET!,
+    secret: RESIBILIS_SESSION_SECRET!,
   }, async (credential) => {
     const ticket = await google.verifyIdToken({ idToken: credential, audience: RESIBILIS_GOOGLE_CLIENT_ID });
     const identity = ticket.getPayload();
     if (!identity?.sub) throw new Error('Missing Google subject.');
     const nonce = 'nonce' in identity && typeof identity.nonce === 'string' ? identity.nonce : undefined;
-    return { sub: identity.sub, nonce };
+    return { sub: identity.sub, nonce, email: identity.email, emailVerified: identity.email_verified === true };
   });
 }
 
