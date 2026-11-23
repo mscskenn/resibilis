@@ -6,6 +6,11 @@ function hash(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function inviteDenied(check: 'token-format' | 'google-email-missing' | 'google-email-unverified' | 'invite-not-found' | 'invite-expired' | 'email-mismatch' | 'redeemed-by-other-account') {
+  if (process.env.VERCEL_ENV === 'preview') console.warn(`Workspace invitation check failed: ${check}`);
+  return undefined;
+}
+
 export async function createWorkspaceInvite(database: ReceiptConnection, recipient: string) {
   const email = recipient.trim().toLowerCase();
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) throw new Error('Enter the recipient’s Google account email address.');
@@ -19,16 +24,21 @@ export async function createWorkspaceInvite(database: ReceiptConnection, recipie
 export async function workspaceForIdentity(connection: ReceiptConnection, identity: { sub: string; email?: string; emailVerified?: boolean }, inviteToken?: unknown) {
   const { rows: [workspace] } = await connection.query<{ id: string }>('SELECT id FROM receipt_owners WHERE google_subject = $1', [identity.sub]);
   if (inviteToken === undefined) return workspace?.id;
-  if (typeof inviteToken !== 'string' || !inviteTokenFormat.test(inviteToken) || !identity.emailVerified || !identity.email) return undefined;
+  if (typeof inviteToken !== 'string' || !inviteTokenFormat.test(inviteToken)) return inviteDenied('token-format');
+  if (!identity.email) return inviteDenied('google-email-missing');
+  if (!identity.emailVerified) return inviteDenied('google-email-unverified');
 
   const tokenHash = hash(inviteToken);
-  const { rows: [invite] } = await connection.query<{ redeemedOwnerId: string | null }>(`SELECT redeemed_owner_id AS "redeemedOwnerId"
-    FROM workspace_invites WHERE token_hash = $1 AND email = $2 AND expires_at > clock_timestamp() FOR UPDATE`,
+  const { rows: [invite] } = await connection.query<{ redeemedOwnerId: string | null; emailMatches: boolean; active: boolean }>(`SELECT
+    redeemed_owner_id AS "redeemedOwnerId", email = $2 AS "emailMatches", expires_at > clock_timestamp() AS active
+    FROM workspace_invites WHERE token_hash = $1 FOR UPDATE`,
     [tokenHash, identity.email.trim().toLowerCase()]);
-  if (!invite) return undefined;
+  if (!invite) return inviteDenied('invite-not-found');
+  if (!invite.active) return inviteDenied('invite-expired');
+  if (!invite.emailMatches) return inviteDenied('email-mismatch');
   if (invite.redeemedOwnerId) {
     const { rows: [claimed] } = await connection.query<{ id: string }>('SELECT id FROM receipt_owners WHERE google_subject = $1 AND id = $2', [identity.sub, invite.redeemedOwnerId]);
-    return claimed?.id;
+    return claimed?.id ?? inviteDenied('redeemed-by-other-account');
   }
 
   const ownerId = workspace?.id ?? await initializeReceiptOwner(connection, identity.sub, { delivery: 1n, counter: 1n });
