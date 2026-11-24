@@ -1,3 +1,4 @@
+import { counterReceiptPages, maxCounterProducts } from '../receipts.ts';
 import { catalogProduct, catalogSize, catalogSizes, closeProductMenu, destroyProductMenu, fungCompany, productControl } from './catalog.mjs';
 import {
   activeReceipts, amountFor, clean, counterSizeFields, counterSizeHasData, counterSizeLimit, counterSizeLines,
@@ -47,6 +48,8 @@ export function mountWorkspace(root, services) {
   const recipients=[fungCompany,'CTG Garments'];
   const importableDetails=['to','receivedBy'];
   const numberMessage='Assigned when you generate the PDF.';
+  const counterProductHelp=`Up to ${maxCounterProducts} products on one receipt.`;
+  const counterProductLimit=`A Counter receipt can hold up to ${maxCounterProducts} products.`;
   const dateFormatter=new Intl.DateTimeFormat('en-PH',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
   function newDraft(kind) {
     const draft=emptyReceipt(kind);
@@ -80,7 +83,7 @@ export function mountWorkspace(root, services) {
     const rows=activeReceipts(type,draft.items);
     const assigned=assignedNumbers(draft,type);
     if (!assigned?.length) return '';
-    return rows.length===1?assigned[0]:`${assigned.length} of ${rows.length} assigned`;
+    return type==='counter'||rows.length===1?assigned[0]:`${assigned.length} of ${rows.length} assigned`;
   }
   const displayDate=value=>value?dateFormatter.format(new Date(`${value}T00:00:00Z`)):'';
   function supportedRecipient(value) {
@@ -164,20 +167,23 @@ export function mountWorkspace(root, services) {
     else field.setAttribute('aria-describedby','receipt-number-note');
   }
   function updateSummary() {
-    const rows=activeReceipts(type,current().items);
+    const draft=current();
+    const rows=activeReceipts(type,draft.items);
+    const delivery=type==='delivery';
     q('item-count').textContent=rows.length;
     updateAssignedField();
-    const pages=Math.ceil(rows.length/receiptsPerSheet);
-    const summary=`${rows.length} ${rows.length===1?'receipt':'receipts'} · ${pages} ${pages===1?'sheet':'sheets'}`;
+    const receipts=delivery?rows.length:Number(rows.length>0);
+    const pages=delivery?Math.ceil(receipts/receiptsPerSheet):counterReceiptPages(rows.map(row=>Math.max(1,counterSizeLines(row).length))).length;
+    const summary=`${receipts} ${receipts===1?'receipt':'receipts'} · ${pages} ${pages===1?'sheet':'sheets'}`;
     q('draft-info').textContent=summary;
-    const delivery=type==='delivery';
     q('items-heading-label').textContent=delivery?'Stocks and sizes':'Line items';
-    q('items-help').textContent=delivery?'One stock per receipt. Add its sizes below.':'Enter or paste one item per receipt.';
-    q('items-receipt-type').textContent=delivery?'One stock per receipt':`${types[type].name} · one receipt per item`;
+    q('items-help').textContent=delivery?'One stock per receipt. Add its sizes below.':counterProductHelp;
+    q('items-receipt-type').textContent=delivery?'One stock per receipt':counterProductHelp;
     q('add-row-label').textContent=delivery?'Add stock':'Add item';
     q('add-row').classList.toggle('add-stock',delivery);
+    q('add-row').disabled=!delivery && draft.items.length>=maxCounterProducts;
     q('counter-total').hidden=type!=='counter';
-    q('counter-total').textContent=`Batch total  ${money(totalFor(rows))}`;
+    q('counter-total').textContent=`Receipt total  ${money(totalFor(rows))}`;
   }
   function setSizeOptions(select,sizes,value) {
     const selected=catalogSize(sizes,value);
@@ -256,7 +262,7 @@ export function mountWorkspace(root, services) {
       button.append('Add size');
       button.setAttribute('aria-label',`Add size to item ${index+1}`);
       button.disabled=(row.sizes?.length ?? 0) + 1 >= counterSizeLimit;
-      if (button.disabled) button.title=`Maximum ${counterSizeLimit} sizes per receipt.`;
+      if (button.disabled) button.title=`Maximum ${counterSizeLimit} sizes per product.`;
     } else button.setAttribute('aria-label',`Remove size ${sizeIndex+1} from item ${index+1}`);
     return button;
   }
@@ -266,7 +272,7 @@ export function mountWorkspace(root, services) {
     if (removeFirstSize) actions.append(counterSizeButton(row,index,'remove'));
     if (removeItem) actions.append(deleteButton(index));
     if ((row.sizes?.length ?? 0) + 1 >= counterSizeLimit) {
-      actions.append(element('small',`Maximum ${counterSizeLimit} sizes per receipt.`,'size-limit'));
+      actions.append(element('small',`Maximum ${counterSizeLimit} sizes per product.`,'size-limit'));
     }
     return actions;
   }
@@ -489,9 +495,11 @@ export function mountWorkspace(root, services) {
   function render() {
     root.querySelectorAll('[data-type]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.type===type)));
     q('template-name').textContent=types[type].name;
+    q('template-paper-label').textContent=type==='delivery'?'2 per A4 sheet':'A4 · fits contents';
     q('template-image').src=`/receipt-design/assets/${type}.png`;
-    q('template-image').alt=`Blank ${types[type].name} template`;
+    q('template-image').alt=type==='delivery'?'Blank Delivery Receipt template':'Original Counter Receipt template';
     q('template-link').href=`/receipt-design/assets/${type}.pdf`;
+    q('template-link-label').textContent=type==='delivery'?'Open blank template':'Open original template';
     renderDetails();
     renderItems();
     updateStepProgress();
@@ -536,7 +544,7 @@ export function mountWorkspace(root, services) {
         const values=[sizeTitle(line,lineIndex),line.quantity && `Qty ${line.quantity}`,line.price && `Price ${line.price}`,amountFor(line) && `Amount ${amountFor(line)}`];
         item.append(element('small',values.filter(Boolean).join(' · '),'delivery-review-size'));
       }
-      item.append(element('small',`Receipt total ${money(totalFor([row]))}`,'delivery-review-total'));
+      item.append(element('small',`Product total ${money(totalFor([row]))}`,'delivery-review-total'));
       return item;
     }
     const columns=types[kind].columns.filter(key=>key!==types[kind].titleKey);
@@ -553,7 +561,8 @@ export function mountWorkspace(root, services) {
   function renderMobileReview() {
     const draft=current();
     const rows=activeReceipts(type,draft.items);
-    q('review-receipt-type').textContent=`${types[type].name} · ${rows.length} ${rows.length===1?'receipt':'receipts'}`;
+    const unit=type==='delivery'?'receipt':'product';
+    q('review-receipt-type').textContent=`${types[type].name} · ${rows.length} ${unit}${rows.length===1?'':'s'}`;
     q('review-items-label').textContent=type==='delivery'?'Stocks and sizes':'Items';
     const details=q('mobile-review-details');
     details.replaceChildren();
@@ -567,11 +576,11 @@ export function mountWorkspace(root, services) {
     if (!details.childElementCount) details.append(element('dd','Receipt details are blank.','review-empty'));
     const items=q('mobile-review-items');
     items.replaceChildren();
-    const numbers = assignedNumbers(draft, type);
+    const numbers = type==='delivery'?assignedNumbers(draft,type):undefined;
     rows.forEach((row,index)=>items.append(reviewItem({...row,receiptNo:numbers?.[index]},index,type)));
     if (!rows.length) items.append(element('li',type==='delivery'?'Add a stock to make a receipt.':'Add an item to make a receipt.','review-empty'));
     q('mobile-review-total').hidden=type!=='counter'||!rows.length;
-    q('mobile-review-total').textContent=`Batch total  ${money(totalFor(rows))}`;
+    q('mobile-review-total').textContent=`Receipt total  ${money(totalFor(rows))}`;
   }
   const stepButtons=root.querySelectorAll('.mobile-steps button');
   const stepStatus={current:'In progress',completed:'Completed',pending:'Pending'};
@@ -828,6 +837,7 @@ export function mountWorkspace(root, services) {
       return;
     }
     const index=Number(row)+1;
+    if (type==='counter' && index>=maxCounterProducts) return;
     if (!current().items[index]) {current().items.push(emptyRow());renderItems();}
     focusCell(index,cell);
   });
@@ -864,7 +874,7 @@ export function mountWorkspace(root, services) {
       const first=Number(counterSize);
       const column=counterSizeFields.indexOf(cell);
       if (first+values.length>counterSizeLimit || values.some(line=>column+line.length>counterSizeFields.length)) {
-        status(`Select the first matching field. A Counter receipt can hold ${counterSizeLimit} sizes.`,'error');
+        status(`Select the first matching field. A Counter product can hold ${counterSizeLimit} sizes.`,'error');
         return;
       }
       const sizes=current().items[firstRow].sizes;
@@ -878,7 +888,8 @@ export function mountWorkspace(root, services) {
       status(`Pasted ${values.length} size ${values.length===1?'row':'rows'}.`);
       return;
     }
-    if (values.length>750 || values.some(line=>line.length+start>keys.length)) {
+    if (firstRow+values.length>maxCounterProducts) {status(counterProductLimit,'error');return;}
+    if (values.some(line=>line.length+start>keys.length)) {
       status('Select the first matching cell and paste up to the number of columns in this receipt.','error');return;
     }
     for (const [offset,line] of values.entries()) {
@@ -891,6 +902,7 @@ export function mountWorkspace(root, services) {
   });
   for (const [id,value] of [['grid-mode','grid'],['card-mode','cards']]) q(id).addEventListener('click',()=>{mode=value;renderItems();});
   q('add-row').addEventListener('click',()=>{
+    if (type==='counter' && current().items.length>=maxCounterProducts) return;
     current().items.push(type==='delivery'?emptyStock():emptyRow());
     openItem=current().items.length-1;
     renderItems();
@@ -899,12 +911,12 @@ export function mountWorkspace(root, services) {
   function fileName(ext) {
     const rows=activeReceipts(type,current().items);
     const number=assignedNumbers(current(),type)?.[0];
-    return `${type}-receipt${rows.length>1?'s':''}${number?'-'+number:''}.${ext}`;
+    return `${type}-receipt${type==='delivery'&&rows.length>1?'s':''}${number?'-'+number:''}.${ext}`;
   }
   function exportCSV() {
     const draft = current();
     const numbers = assignedNumbers(draft, type);
-    const rows = activeReceipts(type, draft.items).map((row, index) => ({...row, receiptNo:numbers?.[index]}));
+    const rows = activeReceipts(type, draft.items).map((row, index) => ({...row, receiptNo:numbers?.[type==='counter'?0:index]}));
     const url=URL.createObjectURL(new Blob([makeCSV(type,draft.details,rows)],{type:'text/csv;charset=utf-8'}));
     const a=element('a');a.href=url;a.download=fileName('csv');a.click();
     setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -933,7 +945,8 @@ export function mountWorkspace(root, services) {
       imported=result;
       const destination=imported.type||type;
       const rows=importedRows(destination);
-      if (rows.length>750) throw new Error('This file has over 750 receipts. Split it into smaller files and try again.');
+      if (destination==='counter' && !fitsCounterImport(rows)) throw new Error(counterProductLimit);
+      if (destination==='delivery' && rows.length>750) throw new Error('This file has over 750 receipts. Split it into smaller files and try again.');
       if (destination==='delivery' && rows.some(row=>row.sizes.length>deliverySizeLimit)) {
         throw new Error(`A stock has more than ${deliverySizeLimit} sizes. Split its sizes into separate receipt groups and try again.`);
       }
@@ -949,6 +962,9 @@ export function mountWorkspace(root, services) {
     if (kind==='delivery') return activeReceipts(kind,groupDeliveryRows(imported.items));
     return groupCounterRows(imported.items);
   }
+  function fitsCounterImport(rows) {
+    return rows.length+activeReceipts('counter',draftFor('counter').items).length<=maxCounterProducts;
+  }
   function showImport(name) {
     const root=q('import-review');
     const destination=imported.type||type;
@@ -958,7 +974,8 @@ export function mountWorkspace(root, services) {
     const spec=types[destination];
     q('import-name').textContent=name;
     root.replaceChildren();
-    root.append(element('p',`${spec.name} · ${rows.length} ${rows.length===1?'receipt':'receipts'}`));
+    const unit=destination==='delivery'?'receipt':'product';
+    root.append(element('p',`${spec.name} · ${rows.length} ${unit}${rows.length===1?'':'s'}`));
     if (existing) root.append(element('p',`${rows.length?'Imported rows will be appended. ':''}Existing receipt details will be kept.`));
     for (const note of imported.notes) root.append(element('p',note));
     const detailList=element('dl',undefined,'review-details');
@@ -1003,8 +1020,16 @@ export function mountWorkspace(root, services) {
   }
   q('confirm-import').addEventListener('click',()=>{
     if (!imported) return;
-    if (imported.type && type!==imported.type) {
-      type=imported.type;
+    const destination=imported.type||type;
+    const rows=importedRows(destination);
+    if (destination==='counter' && !fitsCounterImport(rows)) {
+      imported=null;
+      q('import-dialog').close();
+      status(counterProductLimit,'error');
+      return;
+    }
+    if (type!==destination) {
+      type=destination;
       mode=defaultMode();
     }
     const draft=current();
@@ -1012,7 +1037,6 @@ export function mountWorkspace(root, services) {
     const detailsDiffer=importableDetails.some(key=>clean(draft.details[key]) && incoming[key] && clean(draft.details[key])!==incoming[key]);
     const transferred=importableDetails.some(key=>!clean(draft.details[key]) && incoming[key]);
     for (const key of importableDetails) if (!clean(draft.details[key]) && incoming[key]) draft.details[key]=incoming[key];
-    const rows=importedRows(type);
     if (rows.length) {
       const previous=activeReceipts(type,draft.items);
       draft.items=[...previous,...rows];

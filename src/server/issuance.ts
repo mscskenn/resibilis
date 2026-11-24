@@ -81,24 +81,33 @@ function snapshotDraft(draft: Draft) {
       })),
     };
   }
-  return {
-    type: review.type,
-    units: review.units.map(({ item, lines: [first, ...sizes], amountTotal }) => {
-      const { size, quantity, price, amount, accepted, calculated } = first;
-      return {
-        details, description: item.description, size, c: item.c, dr: item.dr,
-        quantity, price, amount: accepted === undefined ? '' : amount.trim() || formatMoney(accepted),
-        calculatedAmount: calculated === undefined ? '' : formatMoney(calculated),
-        ...(sizes.length ? {
-          sizes: sizes.map(({ size, quantity, price, amount, accepted, calculated }) => ({
-            size, quantity, price, amount: accepted === undefined ? '' : amount.trim() || formatMoney(accepted),
-            calculatedAmount: calculated === undefined ? '' : formatMoney(calculated),
-          })),
-          amountTotal: amountTotal === undefined ? '' : formatMoney(amountTotal),
-        } : {}),
-      };
-    }),
-  };
+  const items = review.units.map(({ item, lines: [first, ...sizes], amountTotal }) => {
+    const { size, quantity, price, amount, accepted, calculated } = first;
+    return {
+      description: item.description, size, c: item.c, dr: item.dr,
+      quantity, price, amount: accepted === undefined ? '' : amount.trim() || formatMoney(accepted),
+      calculatedAmount: calculated === undefined ? '' : formatMoney(calculated),
+      ...(sizes.length ? {
+        sizes: sizes.map(({ size, quantity, price, amount, accepted, calculated }) => ({
+          size, quantity, price, amount: accepted === undefined ? '' : amount.trim() || formatMoney(accepted),
+          calculatedAmount: calculated === undefined ? '' : formatMoney(calculated),
+        })),
+        amountTotal: amountTotal === undefined ? '' : formatMoney(amountTotal),
+      } : {}),
+    };
+  });
+  if (draft.type === 'counter' && draft.singleReceipt) {
+    return {
+      type: review.type,
+      singleReceipt: true as const,
+      units: [{
+        details,
+        items,
+        amountTotal: review.units.some((unit) => unit.amountTotal !== undefined) ? formatMoney(review.amountTotal) : '',
+      }],
+    };
+  }
+  return { type: review.type, units: items.map((item) => ({ details, ...item })) };
 }
 
 async function existingExport(connection: ReceiptConnection, ownerId: string, issueKey: string, expectedInput: string, legacyInput: string) {
@@ -119,13 +128,14 @@ export async function issueReceiptBatch(database: ReceiptDatabase, ownerId: stri
   const snapshot = snapshotDraft(stableDraft);
   const inputChecksum = checksum(JSON.stringify(snapshot));
   // Before v31, the renderer printed normalized Counter money rather than entered formatting.
-  const legacyChecksum = snapshot.type === 'counter' ? checksum(JSON.stringify({
+  const legacyChecksum = snapshot.type === 'counter' && !snapshot.singleReceipt ? checksum(JSON.stringify({
     type: snapshot.type,
     units: snapshot.units.map((unit) => ({ ...unit, price: normalizeMoney(unit.price), amount: normalizeMoney(unit.amount) })),
   })) : inputChecksum;
   const existing = await existingExport(database, ownerId, issueKey, inputChecksum, legacyChecksum);
   if (existing) return existing;
   const prepared = await prepareReceiptPdf(stableDraft);
+  const templateVersion = snapshot.singleReceipt ? 'a4-counter-flow-v1' : receiptTemplateVersion;
   return database.transaction(async (connection) => {
     // Acquire the owner lock first because an issuance key might be retried against either series.
     const owner = await connection.query('SELECT id FROM receipt_owners WHERE id = $1 FOR UPDATE', [ownerId]);
@@ -158,7 +168,7 @@ export async function issueReceiptBatch(database: ReceiptDatabase, ownerId: stri
       (id, owner_id, receipt_type, receipt_date, company, pdf, checksum, filename, template_version, issue_key, input_checksum, page_count)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
       RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "savedAt"`,
-      [id, ownerId, type, date, company, Buffer.from(bytes), digest, filename, receiptTemplateVersion, issueKey, inputChecksum, prepared.pageCount]);
+      [id, ownerId, type, date, company, Buffer.from(bytes), digest, filename, templateVersion, issueKey, inputChecksum, prepared.pageCount]);
     await connection.query(`INSERT INTO issued_receipts (export_id, owner_id, receipt_type, position, receipt_number, sequence, receipt_date, snapshot)
       SELECT $1, $2, $3, position, number, sequence, $4, snapshot
       FROM jsonb_to_recordset($5::jsonb) AS items(position integer, number text, sequence bigint, snapshot jsonb)`,
@@ -167,7 +177,7 @@ export async function issueReceiptBatch(database: ReceiptDatabase, ownerId: stri
 
     return {
       id, type, receiptDate: date, company, savedAt, filename, checksum: digest,
-      templateVersion: receiptTemplateVersion, pageCount: prepared.pageCount, receiptNumbers: numbers,
+      templateVersion, pageCount: prepared.pageCount, receiptNumbers: numbers,
     };
   });
 }

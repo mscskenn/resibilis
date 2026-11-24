@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { registerHooks } from 'node:module';
+import test, { type TestContext } from 'node:test';
+import { createCounterSize, createDraft, createItem } from '../src/receipts.ts';
+import { prepareReceiptPdf } from '../src/server/receipt-pdf.ts';
 import { activeReceipts, amountFor, counterSizeLines, groupCounterRows, groupDeliveryRows, makeCSV, money, parseDelimited, quantityTotal, totalFor } from '../src/v31/core.mjs';
 import { importReceipt } from '../src/v31/import.mjs';
 
@@ -87,6 +90,20 @@ test('Counter CSV round trips sizes in their original groups with leading zero i
   assert.equal(groups[1].sizes?.length ?? 0, 0);
 });
 
+test('Counter CSV preserves distinct product groups under one receipt number', async () => {
+  const product = { description: 'Polo', cut: '0007', dr: '0008', price: '1.01', quantity: '2', receiptNo: 'C001' };
+  const csv = makeCSV('counter', { to: 'CTG Garments' }, [
+    { ...product, size: 'S', sizes: [{ size: 'M', quantity: '5', price: '1.01' }] },
+    { ...product, size: 'L' },
+  ]);
+  const imported = await importReceipt(new File([csv], 'counter.csv'));
+
+  assert.equal(imported.details.receiptNo, 'C001');
+  assert.deepEqual(groupCounterRows(imported.items).map(row => [row.sourceReceiptNo, ...counterSizeLines(row).map(line => line.size)]), [
+    ['C001', 'S', 'M'], ['C001', 'L'],
+  ]);
+});
+
 test('Counter import keeps identical flat rows independent without an explicit group or receipt number', async () => {
   const imported = await importReceipt(new File([
     'Description,Size,C#,DR#,Quantity,Price,Receipt No.,Receipt Group\n',
@@ -110,4 +127,80 @@ test('Counter import rejects a group that exceeds the seven printable sizes', ()
   const rows = Array.from({ length: 8 }, (_, index) => ({ description: 'Polo', receiptGroup: '1', size: String(index + 1) }));
 
   assert.throws(() => groupCounterRows(rows), /more than 7 sizes/);
+});
+
+function useVendoredPDFReader(context: TestContext) {
+  // Route the app's public browser URLs to their local files for Node's PDF.js text extraction.
+  const hooks = registerHooks({
+    resolve(specifier, importContext, nextResolve) {
+      const url = specifier.startsWith('file:///receipt-design/')
+        ? new URL(`../public${new URL(specifier).pathname}`, import.meta.url).href
+        : specifier;
+      return nextResolve(url, importContext);
+    },
+  });
+  const globals = {
+    location: { origin: 'file:///' },
+    DOMMatrix: class DOMMatrix {},
+    ImageData: class ImageData {},
+    Path2D: class Path2D {},
+  };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  context.after(() => {
+    hooks.deregister();
+    for (const name of Object.keys(globals)) {
+      if (previous[name]) Object.defineProperty(globalThis, name, previous[name]);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  });
+}
+
+test('Counter PDF import preserves products and sizes across continuation pages', async context => {
+  useVendoredPDFReader(context);
+  const draft = createDraft('counter', new Date(2026, 10, 23));
+  Object.assign(draft.details, { company: 'CTG Garments', receivedBy: 'María Peña' });
+  draft.singleReceipt = true;
+  const descriptions = ['Polo', 'Polo', 'Jacket', 'Cotton long sleeve uniform with contrasting collar', 'Total'];
+  draft.items = descriptions.map(description => ({
+    ...createItem(), description, c: '0007', dr: '0008', size: 'S', quantity: '2', price: '5',
+    sizes: ['M', 'L', 'XL', '2XL', '3XL', '4XL'].map(size => ({
+      ...createCounterSize(), size, quantity: '3', price: '5',
+    })),
+  }));
+  draft.items[0].sizes?.pop();
+  const pdf = await prepareReceiptPdf(draft);
+  const imported = await importReceipt(new File([await pdf.render(['C007'])], 'counter.pdf'));
+  const products = groupCounterRows(imported.items);
+
+  assert.equal(pdf.pageCount, 2);
+  assert.equal(imported.type, 'counter');
+  assert.deepEqual(imported.details, {
+    receiptNo: 'C007', to: 'CTG Garments', from: 'Joel Moscosa', date: 'Nov 23, 2026', receivedBy: 'María Peña',
+  });
+  assert.deepEqual(products.map(row => row.description), descriptions);
+  const sizes = [
+    ['S', '2', '5', '10.00'], ['M', '3', '5', '15.00'], ['L', '3', '5', '15.00'], ['XL', '3', '5', '15.00'],
+    ['2XL', '3', '5', '15.00'], ['3XL', '3', '5', '15.00'], ['4XL', '3', '5', '15.00'],
+  ];
+  for (const [index, product] of products.entries()) {
+    assert.deepEqual([product.sourceReceiptNo, product.cut, product.dr], ['C007', '0007', '0008']);
+    const lines = counterSizeLines(product).map(({ size, quantity, price, amount }) => [size, quantity, price, amount]);
+    assert.deepEqual(lines, index === 0 ? sizes.slice(0, 6) : sizes);
+  }
+});
+
+test('the previous two-up Counter PDFs still import their individual receipt numbers', async context => {
+  useVendoredPDFReader(context);
+  const draft = createDraft('counter', new Date(2026, 10, 23));
+  draft.details.company = 'CTG Garments';
+  draft.items = ['S', 'M'].map(size => ({ ...createItem(), description: 'Polo', size, quantity: '2', price: '3' }));
+  const pdf = await prepareReceiptPdf(draft);
+  const imported = await importReceipt(new File([await pdf.render(['C007', 'C008'])], 'counter.pdf'));
+
+  assert.deepEqual(groupCounterRows(imported.items).map(row => [row.sourceReceiptNo, row.description, row.size]), [
+    ['C007', 'Polo', 'S'], ['C008', 'Polo', 'M'],
+  ]);
 });

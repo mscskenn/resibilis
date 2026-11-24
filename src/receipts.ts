@@ -3,6 +3,8 @@ import { catalogProduct, catalogSize, catalogSizes, fungCompany } from './catalo
 export const companies = [fungCompany, 'CTG Garments', 'Fung’s Garments'] as const;
 export const maxReceiptBatch = 750;
 export const maxCounterExtraSizes = 6;
+export const maxCounterProducts = 10;
+export const counterRowsPerPage = 27;
 export type ReceiptType = 'delivery' | 'counter';
 
 export interface Details {
@@ -44,7 +46,7 @@ export interface CounterItem extends CounterSizeRow {
 }
 
 export interface DeliveryDraft { type: 'delivery'; details: Details; stocks: Stock[] }
-export interface CounterDraft { type: 'counter'; details: Details; items: CounterItem[] }
+export interface CounterDraft { type: 'counter'; details: Details; items: CounterItem[]; singleReceipt?: true }
 export type Draft = DeliveryDraft | CounterDraft;
 export type Issues = Record<string, string>;
 
@@ -87,6 +89,20 @@ export function createDraft(type: ReceiptType, now = new Date()): Draft {
 
 export function createDrafts() {
   return { delivery: createDraft('delivery'), counter: createDraft('counter') };
+}
+
+export function counterReceiptPages(lineCounts: readonly number[]) {
+  const pages: number[][] = [];
+  let used = 0;
+  for (const count of lineCounts) {
+    if (!pages.length || used + count > counterRowsPerPage) {
+      pages.push([]);
+      used = 0;
+    }
+    pages.at(-1)!.push(count);
+    used += count;
+  }
+  return pages;
 }
 
 function anyText(...values: string[]) {
@@ -222,7 +238,7 @@ function counterReview(draft: CounterDraft, issues: Issues) {
     const { size, calculated, accepted, overridden } = first;
     const item = { ...primary, description, size };
     const sizes = extras.filter(counterSizeHasData).map((row) => reviewCounterSize(row, product, `counter-size-${row.id}`, issues));
-    if (sizes.length > maxCounterExtraSizes) issues[`${prefix}-description`] = `The Counter template fits ${maxCounterExtraSizes + 1} size rows per receipt.`;
+    if (sizes.length > maxCounterExtraSizes) issues[`${prefix}-description`] = `A Counter product can hold up to ${maxCounterExtraSizes + 1} sizes.`;
     const lines = sizes.length && !counterSizeHasData(primary) ? sizes : [first, ...sizes];
     let receiptTotal = accepted;
     for (const row of sizes) {
@@ -232,6 +248,9 @@ function counterReview(draft: CounterDraft, issues: Issues) {
     return { item, calculated, accepted, overridden, sizes, lines, amountTotal: receiptTotal };
   });
   if (!units.length) issues[`item-${draft.items[0].id}-description`] = 'Add at least one item.';
+  if (draft.singleReceipt && units.length > maxCounterProducts) {
+    issues.items = `A Counter receipt can hold up to ${maxCounterProducts} products.`;
+  }
   return { type: draft.type, issues, units, amountTotal };
 }
 

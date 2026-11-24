@@ -1,4 +1,5 @@
-import { clean, columnHeaders, keyName, labels, findColumn, findType, mappedRows, parseDelimited, readDetails, types } from './core.mjs';
+import { counterRowsPerPage, maxCounterProducts } from '../receipts.ts';
+import { clean, columnHeaders, counterSizeLimit, emptyRow, keyName, labels, findColumn, findType, mappedRows, parseDelimited, readDetails, types } from './core.mjs';
 import { layouts, openPDF, secondReceiptOffset } from './pdf.mjs';
 
 const zipModule = '/receipt-design/vendor/jszip.min.js';
@@ -116,6 +117,75 @@ function textLines(items) {
   return rows.map(r=>({...r,cells:r.cells.sort((a,b)=>a.x-b.x)}));
 }
 const joinText = items=>items.map(item=>item.text).join(' ').trim();
+const counterRowsSubject = 'ResiBilis Counter Rows v1:';
+const counterSharedColumns = new Set(['description','cut','dr']);
+
+async function counterPageGroups(pdf) {
+  const metadata=await pdf.getMetadata().catch(()=>null);
+  const subject=metadata?.info?.Subject;
+  if (typeof subject!=='string' || !subject.startsWith(counterRowsSubject)) return null;
+  const encoded=subject.slice(counterRowsSubject.length);
+  let pages;
+  try {
+    if (encoded.length<=maxCounterProducts*6) pages=JSON.parse(encoded);
+  } catch { /* Report an invalid layout below. */ }
+  if (!Array.isArray(pages) || pages.length!==pdf.numPages || pages.length>maxCounterProducts
+    || pages.some(page=>!Array.isArray(page) || !page.length || page.length>maxCounterProducts
+      || page.some(count=>!Number.isInteger(count) || count<1 || count>counterSizeLimit)
+      || page.reduce((total,count)=>total+count,0)>counterRowsPerPage)
+    || pages.flat().length>maxCounterProducts) {
+    throw new Error('The Counter PDF has invalid product row information.');
+  }
+  return pages;
+}
+
+function adaptiveCounterPage(lines, groups, pageIndex, finalPage) {
+  const {fields,horizontal,rowTop,rowHeight,signature}=layouts.counter;
+  const pageItems=lines.flatMap(line=>line.cells);
+  const [numberLeft,numberBaseline,numberRight]=fields.receiptNo;
+  const receiptNumber=pageItems.find(item=>item.x>=numberLeft && item.x<numberRight
+    && Math.abs(item.top-numberBaseline+3)<4 && /^C\d{3,}$/.test(item.text));
+  if (!receiptNumber) throw new Error('The Counter PDF is missing its receipt number.');
+  // PDF.js can return clipped labels from the template. The printed values share the receipt number's font.
+  const printed=pageItems.filter(item=>item.font===receiptNumber.font);
+  const textWithin=(left,right,top,bottom)=>joinText(printed.filter(item=>
+    item.x>=left && item.x<right && item.top>=top && item.top<bottom));
+  const details={};
+  for (const [key,[left,baseline,right]] of Object.entries(fields)) {
+    const value=textWithin(left,right,baseline-7,baseline+1);
+    if (value) details[key]=value;
+  }
+
+  const items=[];
+  let groupTop=rowTop;
+  for (const [groupIndex,count] of groups.entries()) {
+    const groupBottom=groupTop+count*rowHeight;
+    const rows=Array.from({length:count},emptyRow);
+    for (const [column,key] of types.counter.columns.entries()) {
+      const left=horizontal[column], right=horizontal[column+1];
+      if (counterSharedColumns.has(key)) {
+        rows[0][key]=textWithin(left,right,groupTop,groupBottom);
+      } else {
+        for (const [rowIndex,row] of rows.entries()) {
+          const top=groupTop+rowIndex*rowHeight;
+          row[key]=textWithin(left,right,top,top+rowHeight);
+        }
+      }
+    }
+    for (const row of rows.filter(row=>Object.values(row).some(clean))) {
+      items.push({...row,receiptGroup:`pdf-${pageIndex}-${groupIndex}`,sourceReceiptNo:details.receiptNo??''});
+    }
+    groupTop=groupBottom;
+  }
+  if (finalPage) {
+    const [left,,right]=signature;
+    const baseline=groupTop+53;
+    const value=textWithin(left,right,baseline-5,baseline+5);
+    if (value) details.receivedBy=value;
+  }
+  return {details,type:'counter',items,notes:[]};
+}
+
 const legacyLayouts = {
   delivery: {
     horizontal:[38,248,330,403,485,557.28], rowHeight:34, signature:724,
@@ -229,16 +299,22 @@ async function readPDF(data) {
   const results=[];
   try {
     if (pdf.numPages>60) throw new Error('Import a PDF with 60 pages or fewer.');
+    const counterGroups=await counterPageGroups(pdf);
     for (let index=1;index<=pdf.numPages;index++) {
       const page=await pdf.getPage(index);
       const view=page.getViewport({scale:1});
       const content=await page.getTextContent();
       const items=content.items.filter(item=>item.str?.trim()).map(item=>({
-        text:item.str.trim(),x:item.transform[4],top:view.height-item.transform[5],width:item.width
+        text:item.str.trim(),x:item.transform[4],top:view.height-item.transform[5],width:item.width,font:item.fontName
       }));
       const lines=textLines(items);
       const type=Object.keys(types).find(key=>lines.slice(0,5).some(line=>keyName(joinText(line.cells)).includes(keyName(types[key].name))));
       const a4=Math.abs(view.width-595.276)<.2 && Math.abs(view.height-841.89)<.2;
+      if (counterGroups) {
+        if (!a4 || type!=='counter') throw new Error('The Counter PDF does not match its product row information.');
+        results.push(adaptiveCounterPage(lines,counterGroups[index-1],index,index===pdf.numPages));
+        continue;
+      }
       const twoUp=type && a4 && twoUpPage(lines,type,index);
       if (twoUp) {
         results.push(...twoUp.map(receipt=>mappedRows(receipt.matrix,receipt)));

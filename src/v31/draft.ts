@@ -60,7 +60,7 @@ export function prepareWorkspaceDraft(type: ReceiptType, source: WorkspaceDraft,
       return { id: itemId, description: description.trim(), c: cut.trim(), dr: dr.trim(), ...first, ...(sizes.length ? { sizes } : {}) };
     });
     const items = allItems.filter(itemHasData);
-    draft = { type, details, items: items.length ? items : allItems.slice(0, 1) };
+    draft = { type, details, items: items.length ? items : allItems.slice(0, 1), singleReceipt: true };
   }
   const invalid = Object.entries(reviewDraft(draft).issues)[0];
   return {

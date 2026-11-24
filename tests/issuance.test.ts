@@ -146,3 +146,25 @@ test('History and direct PDF retrieval are owner-scoped and checksums detect cha
   await pg.query("UPDATE receipt_exports SET pdf = decode('00', 'hex') WHERE id = $1", [entry.id]);
   await assert.rejects(getSavedPdf(database, primary, entry.id), /checksum/i);
 });
+
+test('a Counter draft with ten products issues and stores one number across continuation pages', async () => {
+  const owner = await provisionReceiptOwner(database, 'test-owner-counter-contents', { delivery: 1n, counter: 12n });
+  const draft = { ...counter(), singleReceipt: true as const };
+  draft.items = Array.from({ length: 10 }, (_, index) => ({
+    ...createItem(), description: `Product ${index + 1}`, size: 'S', quantity: '1', price: '10',
+    sizes: Array.from({ length: 6 }, (_, line) => ({ id: randomUUID(), size: `Size ${line + 2}`, quantity: '1', price: '10', amount: '' })),
+  }));
+  const key = randomUUID();
+  const result = await issueReceiptBatch(database, owner, draft, key);
+  assert.deepEqual(result.receiptNumbers, ['C012']);
+  assert.equal(result.pageCount, 4);
+  assert.deepEqual(await issueReceiptBatch(database, owner, draft, key), result);
+  const { rows } = await pg.query<{ total: string; products: number }>(`SELECT snapshot->>'amountTotal' AS total,
+    jsonb_array_length(snapshot->'items') AS products FROM issued_receipts WHERE export_id = $1`, [result.id]);
+  assert.deepEqual(rows, [{ total: '700.00', products: 10 }]);
+  draft.items.push({ ...createItem(), description: 'Over the limit' });
+  await assert.rejects(issueReceiptBatch(database, owner, draft, randomUUID()), /10 products/);
+  draft.items = draft.items.slice(0, 1);
+  const next = await issueReceiptBatch(database, owner, draft, randomUUID());
+  assert.deepEqual(next.receiptNumbers, ['C013']);
+});

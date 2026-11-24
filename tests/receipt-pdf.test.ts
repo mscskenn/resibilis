@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import fontkit from '@pdf-lib/fontkit';
-import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib';
 import { createDraft, createItem, createSize, type Draft } from '../src/receipts.ts';
 import { prepareReceiptPdf, PdfLayoutError } from '../src/server/receipt-pdf.ts';
 
@@ -31,9 +31,101 @@ function sampleCounter(count: number) {
 async function firstPageCommands(bytes: Uint8Array) {
   const doc = await PDFDocument.load(bytes);
   assert.equal(doc.getPageCount(), 1);
-  const contents = doc.getPage(0).node.lookup(PDFName.of('Contents'), PDFArray);
+  return pageCommands(doc, 0);
+}
+
+function pageCommands(doc: PDFDocument, index: number) {
+  const contents = doc.getPage(index).node.lookup(PDFName.of('Contents'), PDFArray);
   return new TextDecoder().decode(decodePDFRawStream(contents.lookup(0, PDFRawStream)).decode());
 }
+
+async function receiptFont() {
+  const measurements = await PDFDocument.create();
+  measurements.registerFontkit(fontkit);
+  return measurements.embedFont(await readFile(new URL('../src/server/templates/NotoSans-Regular.ttf', import.meta.url)));
+}
+
+test('one adaptive Counter table shows only the reviewed rows under a single number', async () => {
+  const draft = sampleCounter(3);
+  draft.singleReceipt = true;
+  draft.items[0].sizes = [{ id: 'small', size: 'S', quantity: '3', price: '2.50', amount: '' }];
+  Object.assign(draft.items[2], { size: '', quantity: '', price: '', amount: '' });
+  draft.details.receivedBy = 'María Peña';
+
+  const prepared = await prepareReceiptPdf(draft);
+  assert.equal(prepared.receiptCount, 1);
+  assert.equal(prepared.pageCount, 1);
+  await assert.rejects(prepared.render(['C001', 'C002']), /receipt number/i);
+  const doc = await PDFDocument.load(await prepared.render(['C001']));
+  assert.equal(doc.getPageCount(), 1);
+  assert.equal(doc.getSubject(), 'ResiBilis Counter Rows v1:[[2,1,1]]');
+
+  const page = doc.getPage(0);
+  const objects = page.node.Resources()!.lookup(PDFName.of('XObject'), PDFDict);
+  assert.equal(objects.keys().length, 1);
+  const header = objects.lookup(objects.keys()[0], PDFRawStream);
+  const headerBounds = header.dict.lookup(PDFName.of('BBox'), PDFArray);
+  assert.equal(headerBounds.lookup(3, PDFNumber).asNumber() - headerBounds.lookup(1, PDFNumber).asNumber(), 148);
+  const headerCommands = new TextDecoder().decode(decodePDFRawStream(header).decode());
+  assert.equal([...headerCommands.matchAll(/\(COUNTER RECEIPT\) Tj/g)].length, 1);
+  assert.doesNotMatch(headerCommands, /\((?:CUT HERE|TOTAL|RECEIVED BY)\) Tj/);
+
+  const commands = pageCommands(doc, 0);
+  const horizontalRules = [...commands.matchAll(/^([\d.]+) ([\d.]+) m\n([\d.]+) \2 l$/gm)]
+    .map(([, left, y, right]) => [Number(left), Number(right), Number((page.getHeight() - Number(y)).toFixed(3))]);
+  const bodyRules = horizontalRules.filter(([, , top]) => top > 148 && top <= 238);
+  assert.deepEqual(bodyRules, [[164, 214, 170.5], [333, 563.28, 170.5], [32, 563.28, 193], [32, 563.28, 215.5], [32, 563.28, 238]]);
+  assert.equal(horizontalRules.filter(([left, right, top]) => left === 32 && right === 563.28 && top > 238).length, 0);
+  const font = await receiptFont();
+  const positions = (value: string) => [...commands.matchAll(/1 0 0 1 ([\d.]+) ([\d.]+) Tm\s+(<[A-F0-9]+>) Tj/g)]
+    .filter(([, , , text]) => text === String(font.encodeText(value)))
+    .map(([, x, y]) => [Number(x), Number((page.getHeight() - Number(y)).toFixed(3))]);
+  for (const value of ['C001', 'Sample Counter item 1', 'Sample Counter item 2', 'Sample Counter item 3', 'TOTAL', '845.50', 'María Peña']) {
+    assert.equal(positions(value).length, 1, value);
+  }
+  assert.equal(positions('426.50').length, 0);
+  assert.equal(positions('845.50')[0][1], 254);
+  assert.equal(positions('María Peña')[0][1], 291);
+  const [description] = positions('Sample Counter item 1');
+  assert.equal(description[1], 173.5);
+  assert.ok(Math.abs(description[0] + font.widthOfTextAtSize('Sample Counter item 1', 8.5) / 2 - 98) < 0.001);
+});
+
+test('adaptive Counter pagination keeps product groups together and signs only the final page', async () => {
+  const draft = sampleCounter(9);
+  draft.singleReceipt = true;
+  draft.details.receivedBy = 'María Peña';
+  for (const [index, lineCount] of [7, 7, 7, 6, 7, 7, 7, 7, 1].entries()) {
+    const item = draft.items[index];
+    Object.assign(item, { quantity: '1', price: '1.00', amount: index === 0 ? '1.50' : '' });
+    item.sizes = Array.from({ length: lineCount - 1 }, (_, size) => ({
+      id: `extra-${index}-${size}`, size: `S-${size}`, quantity: '1', price: '1.00', amount: '',
+    }));
+  }
+
+  const prepared = await prepareReceiptPdf(draft);
+  assert.equal(prepared.receiptCount, 1);
+  assert.equal(prepared.pageCount, 3);
+  const doc = await PDFDocument.load(await prepared.render(['C934']));
+  assert.equal(doc.getPageCount(), 3);
+  assert.equal(doc.getSubject(), 'ResiBilis Counter Rows v1:[[7,7,7,6],[7,7,7],[7,1]]');
+  const font = await receiptFont();
+  for (const [index, items] of [[1, 2, 3, 4], [5, 6, 7], [8, 9]].entries()) {
+    const page = doc.getPage(index);
+    assert.ok(Math.abs(page.getWidth() - 595.2756) < 0.01);
+    assert.ok(Math.abs(page.getHeight() - 841.8898) < 0.01);
+    const commands = pageCommands(doc, index);
+    const prints = (value: string) => commands.includes(`${font.encodeText(value)} Tj`);
+    assert.ok(prints('C934'));
+    assert.ok(prints(index === 0 ? 'Page 1 of 3' : `Continuation - page ${index + 1} of 3`));
+    assert.equal(prints('TOTAL'), index === 2);
+    assert.equal(prints('56.50'), index === 2);
+    assert.equal(prints('María Peña'), index === 2);
+    for (let product = 1; product <= 9; product += 1) {
+      assert.equal(prints(`Sample Counter item ${product}`), items.includes(product));
+    }
+  }
+});
 
 test('one, two, and three units produce the correct count of A4 portrait sheets', async () => {
   const cases: [Draft, string[], number][] = [
@@ -74,11 +166,9 @@ test('Counter prints added size lines and their total in the first numbered slot
   assert.equal(prepared.receiptCount, 1);
 
   const commands = await firstPageCommands(await prepared.render(['C001']));
-  const printed = [...commands.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm\s+(<[A-F0-9]+>) Tj/g)]
-    .map(([, y, text]) => ({ y: Number(y), text }));
-  const measurements = await PDFDocument.create();
-  measurements.registerFontkit(fontkit);
-  const font = await measurements.embedFont(await readFile(new URL('../src/server/templates/NotoSans-Regular.ttf', import.meta.url)));
+  const printed = [...commands.matchAll(/1 0 0 1 ([\d.]+) ([\d.]+) Tm\s+(<[A-F0-9]+>) Tj/g)]
+    .map(([, x, y, text]) => ({ x: Number(x), y: Number(y), text }));
+  const font = await receiptFont();
   const positions = (value: string) => printed.filter(({ text }) => text === String(font.encodeText(value))).map(({ y }) => y);
 
   for (const shared of ['C001', 'Office polo', '00221', '004567']) assert.equal(positions(shared).length, 1, shared);
@@ -87,6 +177,11 @@ test('Counter prints added size lines and their total in the first numbered slot
   const [thirdY] = positions('S');
   assert.equal(primaryY - secondY, 22.5);
   assert.equal(secondY - thirdY, 22.5);
+  for (const [value, center, size] of [['Office polo', 98, 8.5], ['00221', 243, 9], ['004567', 302.5, 9]] as const) {
+    const [placement] = printed.filter(({ text }) => text === String(font.encodeText(value)));
+    assert.ok(Math.abs(placement.y - (primaryY + thirdY) / 2) < 0.001, value);
+    assert.ok(Math.abs(placement.x + font.widthOfTextAtSize(value, size) / 2 - center) < 0.001, value);
+  }
   assert.deepEqual(positions('7.50'), [secondY]);
   assert.deepEqual(positions('4.25'), [thirdY]);
   assert.equal(positions('430.75').length, 1);

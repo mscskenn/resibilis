@@ -99,7 +99,8 @@ function isDraft(value: unknown): value is Draft {
   if (value.type === 'delivery') {
     return isRows(value.stocks, ['stock', 'c', 'dr'], maxReceiptBatch, (stock) => isRows(stock.sizes, ['size', 'quantity', 'sacks', 'unfinished'], 7));
   }
-  return value.type === 'counter' && isRows(value.items, ['description', 'size', 'c', 'dr', 'quantity', 'price', 'amount'], maxReceiptBatch,
+  return value.type === 'counter' && (value.singleReceipt === undefined || value.singleReceipt === true)
+    && isRows(value.items, ['description', 'size', 'c', 'dr', 'quantity', 'price', 'amount'], maxReceiptBatch,
     ({ sizes }) => sizes === undefined || (Array.isArray(sizes) && sizes.length === 0)
       || isRows(sizes, ['size', 'quantity', 'price', 'amount'], maxCounterExtraSizes));
 }

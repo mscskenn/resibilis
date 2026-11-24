@@ -45,6 +45,7 @@ test('keeps Counter sizes with their item and ignores blank size placeholders', 
   const result = prepareWorkspaceDraft('counter', source, id);
   assert.equal(result.draft.type, 'counter');
   if (result.draft.type !== 'counter') throw new Error('Expected a Counter draft');
+  assert.equal(result.draft.singleReceipt, true);
   assert.deepEqual(result.draft.items[0].sizes, [{ ...extra, id: id(extra) }]);
   row.sizes.push({ size: '', quantity: '', price: '', amount: '' });
   assert.equal(prepareWorkspaceDraft('counter', source, id).revision, result.revision);
