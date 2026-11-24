@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { formatMoney, formatQuantity, normalizeMoney, reviewDraft, type Draft, type ReceiptType } from '../receipts.ts';
+import { formatMoney, formatQuantity, normalizeMoney, reviewDraft, type Draft, type ReceiptHistoryFilters, type ReceiptType } from '../receipts.ts';
 import { PdfLayoutError, prepareReceiptPdf, receiptTemplateVersion } from './receipt-pdf.ts';
 
 export interface ReceiptConnection {
@@ -182,12 +182,16 @@ export async function issueReceiptBatch(database: ReceiptDatabase, ownerId: stri
   });
 }
 
-export async function listReceiptHistory(database: ReceiptConnection, ownerId: string, page?: { limit: number; after: string | null }): Promise<ReceiptExport[]> {
+export async function listReceiptHistory(database: ReceiptConnection, ownerId: string, options: ReceiptHistoryFilters & { limit?: number; after?: string | null } = {}): Promise<ReceiptExport[]> {
+  const { after = null, limit = null, date = null, type = null } = options;
   const { rows } = await database.query<ReceiptExport>(`SELECT ${exportColumns}
     FROM receipt_exports e JOIN issued_receipts r ON r.export_id = e.id
-    WHERE e.owner_id = $1 AND ($2::uuid IS NULL OR (e.created_at, e.id) < (
+    WHERE e.owner_id = $1
+      AND ($4::date IS NULL OR e.receipt_date = $4)
+      AND ($5::text IS NULL OR e.receipt_type = $5)
+      AND ($2::uuid IS NULL OR (e.created_at, e.id) < (
       SELECT created_at, id FROM receipt_exports WHERE owner_id = $1 AND id = $2
-    )) GROUP BY e.id ORDER BY e.created_at DESC, e.id DESC LIMIT $3`, [ownerId, page?.after ?? null, page?.limit ?? null]);
+    )) GROUP BY e.id ORDER BY e.created_at DESC, e.id DESC LIMIT $3`, [ownerId, after, limit, date, type]);
   return rows;
 }
 

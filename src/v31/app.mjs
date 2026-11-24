@@ -1067,6 +1067,9 @@ export function mountWorkspace(root, services) {
   for (const button of root.querySelectorAll('.modal .close')) button.addEventListener('click',()=>button.closest('dialog').close());
 
   const historyDialog = q('history-dialog');
+  const historyDate = q('history-date');
+  const historyType = q('history-type');
+  const clearHistoryFilters = q('history-clear');
   const historyTime = new Intl.DateTimeFormat('en-PH', {dateStyle:'medium', timeStyle:'short'});
   let historyPage = null;
   let historyLoad;
@@ -1121,35 +1124,53 @@ export function mountWorkspace(root, services) {
     const statusNode = q('history-status');
     const list = q('history-list');
     const more = q('history-more');
+    const filters = {date: historyDate.value, type: historyType.value};
+    const filtered = Boolean(filters.date || filters.type);
+    clearHistoryFilters.disabled = !filtered;
     q('history-empty').hidden = true;
     statusNode.textContent = 'Loading receipt history…';
     more.hidden = true;
     try {
-      const {entries, next} = await services.history(historyPage, request.signal);
+      const {entries, next} = await services.history(historyPage, filters, request.signal);
       if (request.signal.aborted) return;
       list.append(...entries.map(historyEntry));
       historyPage = next;
       statusNode.textContent = '';
+      q('history-empty-title').textContent = filtered ? 'No matching receipts' : 'No receipts yet';
+      q('history-empty-message').textContent = filtered ? 'Choose another date or receipt type, or clear the filters.' : 'Your generated PDFs will appear here.';
       q('history-empty').hidden = Boolean(list.childElementCount);
       more.textContent = 'Show older PDFs';
       more.hidden = !next;
     } catch (error) {
       if (request.signal.aborted) return;
       if (error.status === 401) { services.expire(); return; }
-      statusNode.textContent = 'History could not be loaded.';
+      statusNode.textContent = error.status === 400 ? error.message : 'History could not be loaded.';
       more.textContent = 'Try again';
       more.hidden = false;
     }
   }
+  function refreshHistory() {
+    historyPage = null;
+    q('history-list').replaceChildren();
+    void loadHistory();
+  }
+  historyDate.addEventListener('change', refreshHistory);
+  historyType.addEventListener('change', refreshHistory);
+  clearHistoryFilters.addEventListener('click', () => {
+    historyDate.value = '';
+    historyType.value = '';
+    historyDate.focus({preventScroll:true});
+    refreshHistory();
+  });
   q('history-more').addEventListener('click', loadHistory);
   for (const button of root.querySelectorAll('[data-open-history]')) {
     button.addEventListener('click', () => {
       historyTrigger = button;
-      q('history-list').replaceChildren();
-      historyPage = null;
+      historyDate.value = '';
+      historyType.value = '';
       historyActions = new AbortController();
       historyDialog.showModal();
-      void loadHistory();
+      refreshHistory();
     });
   }
   historyDialog.addEventListener('close', () => {

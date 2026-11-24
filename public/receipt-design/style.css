@@ -111,7 +111,7 @@ h3 { font-size: 1.05rem; line-height: 1.3; }
 .details-fields [data-field=to], .details-fields [data-field=receivedBy], .row-card-inputs .wide, .delivery-fields .wide { grid-column: 1/-1; }
 .field-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px; }
 .field-caption small, .receipt-number-note { font-size: .82rem; font-weight: 460; color: var(--muted); }
-input:not([type=file]), .details-fields select, .item-size-select {
+input:not([type=file]), .details-fields select, .history-filters select, .item-size-select {
   width: 100%; min-width: 0; min-height: 45px; border: 1px solid var(--field-line);
   border-radius: 9px; background-color: white; color: var(--ink);
   padding: 8px 10px; font-size: 1rem;
@@ -119,7 +119,7 @@ input:not([type=file]), .details-fields select, .item-size-select {
 input::placeholder, .details-fields select:invalid, .item-size-select:disabled { color: var(--muted); font-weight: 450; }
 input:not([type=file])[readonly], .item-size-select:disabled { background-color: var(--readonly); opacity: 1; }
 input:not([type=file]):focus, select:focus { border-color: var(--focus); }
-.details-fields select, .item-size-select {
+.details-fields select, .history-filters select, .item-size-select {
   appearance: none; padding-right: 34px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2353426b' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 10px center; background-size: 17px;
@@ -287,6 +287,9 @@ input:not([type=file]):focus, select:focus { border-color: var(--focus); }
 
 .history-title, .history-entry-summary { display: flex; align-items: center; min-width: 0; gap: 10px; }
 .history-mark { display: grid; place-items: center; width: 37px; height: 37px; flex: none; background: var(--brand-wash); color: var(--brand); border-radius: 10px; }
+.history-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 14px; }
+.history-filters label { display: grid; flex: 1 1 145px; min-width: 0; gap: 5px; font-size: .94rem; font-weight: 650; }
+.history-filters .button { min-height: 45px; }
 .history-list { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; }
 .history-entry {
   display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap;

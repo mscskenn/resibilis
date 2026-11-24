@@ -1,4 +1,4 @@
-import type { Draft } from './receipts.ts';
+import type { Draft, ReceiptHistoryFilters } from './receipts.ts';
 import type { ReceiptExport } from './server/issuance.ts';
 import { workspaceHeader, type WorkspaceSession } from './workspace-access.ts';
 
@@ -37,9 +37,11 @@ export const receiptClient = {
   async history(workspaceId: string): Promise<ReceiptExport[]> {
     return (await request('/api/receipts', { headers: { [workspaceHeader]: workspaceId } })).json();
   },
-  async historyPage(workspaceId: string, after: string | null, signal: AbortSignal): Promise<{ entries: ReceiptExport[]; next: string | null }> {
+  async historyPage(workspaceId: string, after: string | null, filters: ReceiptHistoryFilters, signal: AbortSignal): Promise<{ entries: ReceiptExport[]; next: string | null }> {
     const query = new URLSearchParams({ page: '1' });
     if (after) query.set('after', after);
+    if (filters.date) query.set('date', filters.date);
+    if (filters.type) query.set('type', filters.type);
     return (await request(`/api/receipts?${query}`, { signal, headers: { [workspaceHeader]: workspaceId } })).json();
   },
   async pdf(id: string, signal: AbortSignal, workspaceId: string) {

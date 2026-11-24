@@ -36,9 +36,9 @@ function Workspace({ access }: { access: WorkspaceAccess }) {
         requireActive();
         return receiptClient.issue(draft, key, workspaceId);
       },
-      history: async (after, signal) => {
+      history: async (after, filters, signal) => {
         requireActive();
-        return receiptClient.historyPage(workspaceId, after, signal);
+        return receiptClient.historyPage(workspaceId, after, filters, signal);
       },
       pdf: async (id, signal) => {
         requireActive();

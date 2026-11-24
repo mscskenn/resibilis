@@ -6,6 +6,7 @@ export const maxCounterExtraSizes = 6;
 export const maxCounterProducts = 10;
 export const counterRowsPerPage = 27;
 export type ReceiptType = 'delivery' | 'counter';
+export type ReceiptHistoryFilters = { date?: string; type?: ReceiptType };
 
 export interface Details {
   company: '' | (typeof companies)[number];
@@ -165,7 +166,7 @@ export function counterAmounts(item: Pick<CounterSizeRow, 'quantity' | 'price' |
   return { calculated, accepted, overridden };
 }
 
-function validDate(value: string) {
+export function validDate(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') && calendarDate(new Date(`${value}T12:00:00`)) === value;
 }
 

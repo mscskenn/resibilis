@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { companies, maxCounterExtraSizes, maxReceiptBatch, type Draft } from '../receipts.ts';
+import { companies, maxCounterExtraSizes, maxReceiptBatch, validDate, type Draft } from '../receipts.ts';
 import { getSavedPdf, IssuanceError, issueReceiptBatch, listReceiptHistory, type ReceiptDatabase } from './issuance.ts';
 import { PdfLayoutError } from './receipt-pdf.ts';
 import { workspaceHeader } from '../workspace-access.ts';
@@ -176,11 +176,15 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
       throw new RequestError(401, 'Your workspace session changed. Sign in to continue.');
     }
     if (path === '/api/receipts' && method === 'GET') {
-      if (!url.searchParams.has('page')) return json(await listReceiptHistory(database, owner));
+      const date = url.searchParams.get('date') ?? undefined;
+      const type = url.searchParams.get('type') ?? undefined;
+      if (date !== undefined && !validDate(date)) throw new RequestError(400, 'Choose a valid receipt date.');
+      if (type !== undefined && type !== 'delivery' && type !== 'counter') throw new RequestError(400, 'Choose a valid receipt type.');
+      if (!url.searchParams.has('page')) return json(await listReceiptHistory(database, owner, { date, type }));
       const after = url.searchParams.get('after');
       if (after !== null && !uuidFormat.test(after)) throw new RequestError(400, 'Invalid History page.');
       const pageSize = 24;
-      const rows = await listReceiptHistory(database, owner, { limit: pageSize + 1, after });
+      const rows = await listReceiptHistory(database, owner, { limit: pageSize + 1, after, date, type });
       const entries = rows.slice(0, pageSize);
       return json({ entries, next: rows.length > pageSize ? entries.at(-1)?.id : null });
     }

@@ -29,6 +29,7 @@ test('admits only invited or provisioned accounts and isolates their receipts an
     const key = randomUUID();
     const draft = createDraft('delivery');
     draft.details.company = 'CTG Garments';
+    draft.details.date = '2026-11-20';
     Object.assign(draft.stocks[0], { stock: '00042' });
     Object.assign(draft.stocks[0].sizes[0], { size: 'M', quantity: '10' });
 
@@ -98,6 +99,7 @@ test('admits only invited or provisioned accounts and isolates their receipts an
 
     const counter = createDraft('counter');
     counter.details.company = 'CTG Garments';
+    counter.details.date = '2026-11-21';
     const sizes = [{ id: randomUUID(), size: 'L', quantity: '2', price: '-1', amount: '' }];
     Object.assign(counter.items[0], { description: 'Polo', size: 'M', sizes });
     const issueCounter = () => send('receipts', 'POST', { draft: counter, issueKey: randomUUID() }, cookie, origin, firstWorkspace);
@@ -113,7 +115,16 @@ test('admits only invited or provisioned accounts and isolates their receipts an
     sizes.pop();
     const issuedCounter = await issueCounter();
     assert.equal(issuedCounter.status, 200);
-    assert.deepEqual((await issuedCounter.json()).receiptNumbers, ['C001']);
+    const counterItem = await issuedCounter.json();
+    assert.deepEqual(counterItem.receiptNumbers, ['C001']);
+
+    const history = (query: string) => send('receipts?page=1&' + query, 'GET', undefined, cookie, origin, firstWorkspace);
+    assert.deepEqual(await (await history('type=counter')).json(), { entries: [counterItem], next: null });
+    assert.deepEqual(await (await history('date=2026-11-20')).json(), { entries: [item], next: null });
+    assert.deepEqual(await (await history('type=delivery&date=2026-11-20')).json(), { entries: [item], next: null });
+    assert.deepEqual(await (await history('type=counter&date=2026-11-20')).json(), { entries: [], next: null });
+    assert.equal((await history('date=2026-02-30')).status, 400);
+    assert.equal((await history('type=unknown')).status, 400);
 
     assert.equal((await send('session', 'DELETE', undefined, cookie, origin, firstWorkspace)).status, 204);
     assert.equal((await send(`pdf/${item.id}`, 'GET', undefined, cookie)).status, 401);
