@@ -1417,12 +1417,41 @@ export function mountWorkspace(root, services) {
     q('pdf-pages').replaceChildren();
   });
   const signOut = q('workspace-sign-out');
+  const signOutDialog = q('sign-out-dialog');
+  const signOutForm = q('sign-out-form');
+  const forgetAccountOption = q('sign-out-account-option');
+  const forgetAccount = q('forget-google-account');
+  const cancelSignOut = q('cancel-sign-out');
+  const confirmSignOut = q('confirm-sign-out');
+  const signOutError = q('sign-out-error');
   signOut.hidden = !services.signOut;
-  signOut.addEventListener('click', async () => {
-    signOut.disabled = true;
-    try { await services.signOut?.(); }
-    catch { if (!lifetime.signal.aborted) status('Couldn’t sign out. Try again.', 'error'); }
-    finally { if (!lifetime.signal.aborted) signOut.disabled = false; }
+  signOut.addEventListener('click', () => {
+    signOutForm.reset();
+    forgetAccountOption.hidden = !services.hasRememberedAccount?.();
+    signOutError.hidden = true;
+    signOutDialog.showModal();
+  });
+  signOutDialog.addEventListener('cancel', (event) => {
+    if (confirmSignOut.disabled) event.preventDefault();
+  });
+  signOutForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!services.signOut || confirmSignOut.disabled) return;
+    const removeAccount = forgetAccount.checked;
+    confirmSignOut.disabled = cancelSignOut.disabled = forgetAccount.disabled = true;
+    confirmSignOut.textContent = 'Signing out…';
+    signOutError.hidden = true;
+    try {
+      await services.signOut(removeAccount);
+      if (signOutDialog.open) signOutDialog.close();
+    } catch {
+      if (!lifetime.signal.aborted) signOutError.hidden = false;
+    } finally {
+      if (!lifetime.signal.aborted) {
+        confirmSignOut.disabled = cancelSignOut.disabled = forgetAccount.disabled = false;
+        confirmSignOut.textContent = 'Sign out';
+      }
+    }
   });
 
   render();

@@ -123,6 +123,23 @@
     <div class="modal-body" id="import-review"></div>
     <footer class="modal-foot"><button class="button secondary close">Cancel</button><button class="button primary" id="confirm-import">Add to receipt</button></footer>
   </dialog>
+  <dialog id="sign-out-dialog" class="modal sign-out-modal" aria-labelledby="sign-out-title" aria-describedby="sign-out-description">
+    <form id="sign-out-form">
+      <header class="modal-head"><h2 id="sign-out-title">Sign out of ResiBilis?</h2></header>
+      <div class="modal-body">
+        <p id="sign-out-description">Unsaved receipt edits will be lost.</p>
+        <div class="access-option" id="sign-out-account-option" hidden>
+          <input id="forget-google-account" type="checkbox" aria-describedby="forget-google-account-help">
+          <div><label for="forget-google-account">Forget saved Google account</label><small id="forget-google-account-help">Remove its email from this browser’s ResiBilis sign-in page.</small></div>
+        </div>
+        <p id="sign-out-error" role="alert" hidden>Couldn’t sign out. Try again.</p>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" id="cancel-sign-out" class="button secondary close" autofocus>Cancel</button>
+        <button type="submit" id="confirm-sign-out" class="button primary">Sign out</button>
+      </footer>
+    </form>
+  </dialog>
   <dialog id="pdf-dialog" class="modal pdf-modal" aria-labelledby="pdf-title">
     <header class="modal-head">
       <div><h2 id="pdf-title">Receipt preview</h2><p id="pdf-status" role="status"></p></div>

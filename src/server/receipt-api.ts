@@ -10,6 +10,7 @@ export type VerifyGoogle = (credential: string) => Promise<{ sub: string; nonce?
 
 const challengeSeconds = 5 * 60;
 const sessionSeconds = 8 * 60 * 60;
+const persistentSessionSeconds = 30 * 24 * 60 * 60;
 const tokenFormat = /^[\w-]{43}$/;
 const uuidFormat = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const privateHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -110,8 +111,8 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
   const sessionName = secure ? '__Host-resibilis_session' : 'resibilis_session';
   const challengeName = secure ? '__Host-resibilis_challenge' : 'resibilis_challenge';
 
-  function cookie(name: string, value: string, age: number) {
-    return `${name}=${value}; Path=/; HttpOnly${secure ? '; Secure' : ''}; SameSite=Lax; Max-Age=${age}`;
+  function cookie(name: string, value: string, age?: number) {
+    return `${name}=${value}; Path=/; HttpOnly${secure ? '; Secure' : ''}; SameSite=Lax${age === undefined ? '' : `; Max-Age=${age}`}`;
   }
 
   async function sessionForRequest(request: Request) {
@@ -126,11 +127,18 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
     const nonce = verifyChallenge(config.secret, cookieValue(request, challengeName));
     if (!nonce) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
     const data = await readJson(request, 16_384);
-    if (!isObject(data) || typeof data.credential !== 'string' || !data.credential) throw new RequestError(400, 'Sign-in didn’t finish. Try again.');
+    if (!isObject(data) || typeof data.credential !== 'string' || !data.credential
+      || (data.staySignedIn !== undefined && typeof data.staySignedIn !== 'boolean')
+      || (data.rememberAccount !== undefined && typeof data.rememberAccount !== 'boolean')) {
+      throw new RequestError(400, 'Sign-in didn’t finish. Try again.');
+    }
     const identity = await verifyGoogle(data.credential).catch(() => undefined);
     if (!identity?.sub || identity.nonce !== nonce) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
     const name = identity.name?.trim();
     const senderName = name && name.length <= 2048 ? name : undefined;
+    const email = data.rememberAccount && identity.emailVerified === true ? identity.email?.trim() : undefined;
+    const rememberedEmail = email && email.length <= 254 ? email : undefined;
+    const lifetime = data.staySignedIn ? persistentSessionSeconds : sessionSeconds;
     const token = randomToken();
     const workspaceId = await database.transaction(async (connection) => {
       const owner = await workspaceForIdentity(connection, identity, data.inviteToken);
@@ -139,14 +147,14 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
         : 'This invitation could not be used. Sign in with the invited Google email or ask for a new link.');
       const { rows: [session] } = await connection.query(`INSERT INTO owner_sessions (token_hash, challenge_hash, owner_id, expires_at, sender_name)
         VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4), $5)
-        ON CONFLICT (challenge_hash) DO NOTHING RETURNING owner_id`, [hash(token), hash(nonce), owner, sessionSeconds, senderName ?? null]);
+        ON CONFLICT (challenge_hash) DO NOTHING RETURNING owner_id`, [hash(token), hash(nonce), owner, lifetime, senderName ?? null]);
       if (!session) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
       return owner;
     });
     const headers = new Headers();
-    headers.append('Set-Cookie', cookie(sessionName, token, sessionSeconds));
+    headers.append('Set-Cookie', cookie(sessionName, token, data.staySignedIn ? lifetime : undefined));
     headers.append('Set-Cookie', cookie(challengeName, '', 0));
-    return json({ authenticated: true, workspaceId, senderName }, 200, headers);
+    return json({ authenticated: true, workspaceId, senderName, rememberedEmail }, 200, headers);
   }
 
   async function route(request: Request) {

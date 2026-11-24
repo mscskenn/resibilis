@@ -31,7 +31,8 @@ function Workspace({ access }: { access: WorkspaceAccess }) {
         if (!latest.current.locked) latest.current.expire();
         workspace.suspend();
       },
-      signOut: localDemo ? undefined : () => latest.current.signOut(),
+      hasRememberedAccount: () => latest.current.hasRememberedAccount(),
+      signOut: localDemo ? undefined : (forgetAccount) => latest.current.signOut(forgetAccount),
       prepare: prepareWorkspaceDraft,
       issue: async (draft, key) => {
         requireActive();

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
@@ -49,7 +49,16 @@ test('admits verified Google accounts with private workspaces and honors existin
     assert.equal(signIn.status, 200);
     const sessionHeader = signIn.headers.getSetCookie().find((cookie) => cookie.startsWith('__Host-resibilis_session='))!;
     assert.match(sessionHeader, /HttpOnly; Secure; SameSite=Lax/);
+    assert.equal(/Max-Age|Expires/.test(sessionHeader), false);
     const cookie = sessionHeader.split(';')[0];
+    async function sessionLifetime(sessionCookie: string) {
+      const tokenHash = createHash('sha256').update(sessionCookie.split('=')[1]).digest('hex');
+      const { rows: [row] } = await db.query<{ seconds: number }>(`SELECT
+        EXTRACT(EPOCH FROM (expires_at - clock_timestamp()))::int AS seconds FROM owner_sessions WHERE token_hash = $1`, [tokenHash]);
+      return row.seconds;
+    }
+    const normalLifetime = await sessionLifetime(cookie);
+    assert.ok(normalLifetime > 28_740 && normalLifetime <= 28_800);
     assert.equal((await send('session', 'POST', { credential: 'valid-owner' }, challengeCookie)).status, 403);
     assert.deepEqual(await (await send('session', 'GET', undefined, cookie)).json(), { authenticated: true, workspaceId: firstWorkspace });
     assert.equal((await send('receipts', 'POST', { draft: { type: 'delivery' }, issueKey: key }, cookie, origin, firstWorkspace)).status, 422);
@@ -83,7 +92,23 @@ test('admits verified Google accounts with private workspaces and honors existin
     const returningChallenge = await send('challenge', 'POST');
     nonce = (await returningChallenge.json()).nonce;
     const returningCookie = returningChallenge.headers.get('Set-Cookie')!.split(';')[0];
-    assert.deepEqual(await (await send('session', 'POST', { credential: 'direct-account' }, returningCookie)).json(), directSession);
+    assert.equal((await send('session', 'POST', { credential: 'direct-account', staySignedIn: 'true' }, returningCookie)).status, 400);
+    assert.equal((await send('session', 'POST', { credential: 'direct-account', rememberAccount: {} }, returningCookie)).status, 400);
+    const returningSignIn = await send('session', 'POST', {
+      credential: 'direct-account', staySignedIn: true, rememberAccount: true, email: 'different@example.com',
+    }, returningCookie);
+    assert.equal(returningSignIn.status, 200);
+    assert.deepEqual(await returningSignIn.json(), { ...directSession, rememberedEmail: 'wrong@example.com' });
+    const persistentHeader = returningSignIn.headers.getSetCookie().find((value) => value.startsWith('__Host-resibilis_session='))!;
+    assert.match(persistentHeader, /HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/);
+    const persistentCookie = persistentHeader.split(';')[0];
+    const persistentLifetime = await sessionLifetime(persistentCookie);
+    assert.ok(persistentLifetime > 2_591_940 && persistentLifetime <= 2_592_000);
+    assert.deepEqual(await (await send('session', 'GET', undefined, persistentCookie)).json(), directSession);
+    const persistentSignOut = await send('session', 'DELETE', undefined, persistentCookie, origin, directSession.workspaceId);
+    assert.equal(persistentSignOut.status, 204);
+    assert.match(persistentSignOut.headers.get('Set-Cookie') ?? '', /Max-Age=0$/);
+    assert.deepEqual(await (await send('session', 'GET', undefined, persistentCookie)).json(), { authenticated: false });
 
     const { token: expiredToken } = await createWorkspaceInvite(db, 'member@example.com');
     await db.exec("UPDATE workspace_invites SET expires_at = clock_timestamp() - interval '1 second'");

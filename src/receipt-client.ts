@@ -27,8 +27,8 @@ function post(body: object, headers: Record<string, string> = {}): RequestInit {
 export const receiptClient = {
   async session(): Promise<WorkspaceSession> { return (await request('/api/session')).json(); },
   async challenge(): Promise<{ clientId: string; nonce: string }> { return (await request('/api/challenge', { method: 'POST' })).json(); },
-  async signIn(credential: string, inviteToken?: string): Promise<AuthenticatedWorkspaceSession> {
-    return (await request('/api/session', post({ credential, inviteToken }))).json();
+  async signIn(credential: string, options: { inviteToken?: string; staySignedIn: boolean }): Promise<AuthenticatedWorkspaceSession> {
+    return (await request('/api/session', post({ credential, ...options }))).json();
   },
   async signOut(workspaceId: string) { await request('/api/session', { method: 'DELETE', headers: { [workspaceHeader]: workspaceId } }); },
   async issue(draft: Draft, issueKey: string, workspaceId: string): Promise<ReceiptExport> {
