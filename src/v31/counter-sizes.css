@@ -1,0 +1,21 @@
+.counter-size-card {
+  min-inline-size: 0;
+  margin: 12px 0 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--readonly);
+}
+.counter-size-card legend {
+  padding-inline: 4px;
+  font-size: .9rem;
+  font-weight: 700;
+}
+.counter-size-card > .remove-record { display: flex; margin: 9px 0 0 auto; }
+.counter-size-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-block: 9px; }
+.counter-size-actions .size-limit { flex-basis: 100%; }
+.data-grid .counter-size-actions { padding: 4px; }
+.data-grid .counter-size-actions .remove-record { margin: 0; }
+.counter-extra-line td:nth-child(2) { padding-inline: 8px; color: var(--muted); font-size: .86rem; }
+.counter-extra-line td:empty, .counter-extra-line td:nth-child(2) { background: var(--readonly); }
+details.row-card[open]:has(.counter-size-actions) { padding-bottom: 9px; }

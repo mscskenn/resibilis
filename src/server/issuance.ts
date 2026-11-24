@@ -83,11 +83,21 @@ function snapshotDraft(draft: Draft) {
   }
   return {
     type: review.type,
-    units: review.units.map(({ item, accepted, calculated }) => ({
-        details, description: item.description, size: item.size, c: item.c, dr: item.dr,
-        quantity: item.quantity, price: item.price, amount: accepted === undefined ? '' : item.amount.trim() || formatMoney(accepted),
+    units: review.units.map(({ item, lines: [first, ...sizes], amountTotal }) => {
+      const { size, quantity, price, amount, accepted, calculated } = first;
+      return {
+        details, description: item.description, size, c: item.c, dr: item.dr,
+        quantity, price, amount: accepted === undefined ? '' : amount.trim() || formatMoney(accepted),
         calculatedAmount: calculated === undefined ? '' : formatMoney(calculated),
-    })),
+        ...(sizes.length ? {
+          sizes: sizes.map(({ size, quantity, price, amount, accepted, calculated }) => ({
+            size, quantity, price, amount: accepted === undefined ? '' : amount.trim() || formatMoney(accepted),
+            calculatedAmount: calculated === undefined ? '' : formatMoney(calculated),
+          })),
+          amountTotal: amountTotal === undefined ? '' : formatMoney(amountTotal),
+        } : {}),
+      };
+    }),
   };
 }
 

@@ -74,6 +74,42 @@ test('Counter rounds half a cent up and counts the accepted override once', () =
   assert.equal(review.amountTotal, 5n);
 });
 
+test('Counter totals accepted amounts across the sizes on each receipt', () => {
+  const draft = createDraft('counter');
+  draft.details.company = 'Fung’s Garments';
+  Object.assign(draft.items[0], {
+    description: 'a5 kids body basic t-shirt white', size: '8', quantity: '0.5', price: '0.01',
+    sizes: [
+      { id: 'second', size: '10', quantity: '2', price: '0.05', amount: '0.09' },
+      { id: 'blank', size: ' ', quantity: '', price: '', amount: '' },
+      { id: 'third', size: '12', quantity: '', price: '', amount: '0' },
+    ],
+  });
+
+  const review = reviewDraft(draft);
+  assert.deepEqual(review.issues, {});
+  assert.equal(review.units.length, 1);
+  const [receipt] = review.units;
+  assert.equal(receipt.accepted, 1n);
+  assert.deepEqual(receipt.sizes.map(({ id, size, accepted, overridden }) => [id, size, accepted, overridden]), [
+    ['second', '#10', 9n, true], ['third', '#12', 0n, false],
+  ]);
+  assert.equal(receipt.amountTotal, 10n);
+  assert.equal(review.amountTotal, 10n);
+});
+
+test('Counter identifies catalog and decimal issues by added size', () => {
+  const draft = createDraft('counter');
+  draft.details.company = 'Fung’s Garments';
+  Object.assign(draft.items[0], {
+    description: 'A5 Kids Body Basic T-Shirt White',
+    sizes: [{ id: 'second', size: 'XS', quantity: '-2', price: '0.001', amount: 'bad' }],
+  });
+  assert.deepEqual(Object.keys(reviewDraft(draft).issues), [
+    'counter-size-second-size', 'counter-size-second-quantity', 'counter-size-second-price', 'counter-size-second-amount',
+  ]);
+});
+
 test('CSV escapes descriptions and formulas while preserving the source ID digits', () => {
   const draft = createDraft('counter');
   draft.details.company = 'CTG Garments';

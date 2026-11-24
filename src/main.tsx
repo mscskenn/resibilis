@@ -6,6 +6,7 @@ import { mountWorkspace } from './v31/app.mjs';
 import { prepareWorkspaceDraft } from './v31/draft.ts';
 import markup from './v31/workspace.html?raw';
 import './access.css';
+import './v31/counter-sizes.css';
 
 const localDemo = import.meta.env.DEV && import.meta.env.VITE_RESIBILIS_API !== 'enabled';
 const workspaceMarkup = { __html: markup };

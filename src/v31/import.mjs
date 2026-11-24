@@ -13,7 +13,7 @@ function parseXML(text) {
   return doc;
 }
 async function zipFile(data) {
-  await import(/* @vite-ignore */ zipModule);
+  await import(/* @vite-ignore */ new URL(zipModule, location.origin).href);
   return globalThis.JSZip.loadAsync(data);
 }
 async function xmlAt(zip,path) {
@@ -166,8 +166,8 @@ function twoUpPage(lines,type,pageIndex) {
   const table=type==='delivery'?deliveryTable(items,layout,spec.tableColumns):{
     columns:spec.columns, horizontal:layout.horizontal
   };
-  const headers=spec.columns.map(key=>labels[key]);
-  if (type==='delivery') headers.push('Receipt Group');
+  const headers=[...spec.columns.map(key=>labels[key]),'Receipt Group'];
+  if (type==='counter') headers.push(labels.receiptNo);
   const slices=[0,secondReceiptOffset].map((offset,slot)=>{
     const details={}, headerItem={};
     for (const [key,[left,line,right]] of Object.entries(layout.fields)) {
@@ -191,8 +191,8 @@ function twoUpPage(lines,type,pageIndex) {
           stock=row.stock||stock;
           row.stock=stock;
         }
-        const values=spec.columns.map(key=>row[key]??headerItem[key]??'');
-        if (type==='delivery') values.push(`pdf-${pageIndex}-${slot}`);
+        const values=[...spec.columns.map(key=>row[key]??headerItem[key]??''),`pdf-${pageIndex}-${slot}`];
+        if (type==='counter') values.push(details.receiptNo??'');
         rows.push(values);
       }
     }
@@ -271,7 +271,7 @@ async function readLegacyWord(data) {
     if (rows.length) return mappedRows(rows,readDetails([...doc.querySelectorAll('p,h1,h2')].map(p=>p.textContent)));
     return parsePlain(doc.textContent);
   }
-  const {wordBody}=await import(/* @vite-ignore */ wordModule);
+  const {wordBody}=await import(/* @vite-ignore */ new URL(wordModule, location.origin).href);
   return parsePlain(await wordBody(data));
 }
 

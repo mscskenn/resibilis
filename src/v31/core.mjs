@@ -1,9 +1,12 @@
-import { counterAmounts, formatMoney } from '../receipts.ts';
+import { counterAmounts, formatMoney, maxCounterExtraSizes } from '../receipts.ts';
 
 export const receiptsPerSheet = 2;
 export const deliverySizeLimit = 7;
 export const deliveryHeaderFields = ['stock','cut','dr'];
 export const deliverySizeFields = ['size','quantity','sack','unfinished'];
+export const counterSizeLimit = maxCounterExtraSizes + 1;
+export const counterSizeFields = ['size','quantity','price','amount'];
+const counterHeaderFields = ['description','cut','dr'];
 const deliveryTableColumns = ['stock',...deliverySizeFields];
 export const types = {
   delivery: {
@@ -28,6 +31,7 @@ export const emptyRow = () => Object.fromEntries(itemKeys.map(key => [key,'']));
 const blankFields = fields => Object.fromEntries(fields.map(key=>[key,'']));
 export const emptySize = () => blankFields(deliverySizeFields);
 export const emptyStock = () => ({...blankFields(deliveryHeaderFields),sizes:[emptySize()]});
+export const emptyCounterSize = () => blankFields(counterSizeFields);
 export const emptyReceipt = type => ({
   details: blankFields(detailKeys),
   items: [type==='delivery'?emptyStock():emptyRow()]
@@ -62,7 +66,12 @@ export const findType = value => {
   if (['counter','counterreceipt'].includes(text)) return 'counter';
   return null;
 };
-export const populated = (type, row) => types[type].columns.some(key => clean(row[key]));
+export const counterSizeHasData = row => counterSizeFields.some(key=>clean(row[key]));
+export const counterSizeLines = item => [item,...(item.sizes??[])]
+  .filter(counterSizeHasData)
+  .map(line=>Object.fromEntries(counterSizeFields.map(key=>[key,line[key]??''])));
+export const populated = (type, row) => types[type].columns.some(key => clean(row[key]))
+  || (type==='counter' && (row.sizes??[]).some(counterSizeHasData));
 export const activeRows = (type, rows) => rows.filter(row => populated(type,row));
 export const hasSizeValues = row => deliverySizeFields.some(key=>clean(row[key]));
 export const activeReceipts = (type,items) => type==='delivery'
@@ -83,6 +92,44 @@ export function groupDeliveryRows(rows) {
     }
   }
   return [...groups.values()].map(group=>({...group,sizes:group.sizes.length?group.sizes:[emptySize()]}));
+}
+export function groupCounterRows(rows) {
+  const groups = new Map();
+  const items = [];
+  for (const row of rows) {
+    const explicitGroup = clean(row.receiptGroup);
+    const sourceNumber = clean(row.sourceReceiptNo);
+    const key = explicitGroup ? JSON.stringify(['group',explicitGroup]) : sourceNumber
+      ? JSON.stringify(['receipt',sourceNumber,...counterHeaderFields.map(field=>clean(row[field]))])
+      : null;
+    const lines = counterSizeLines(row);
+    const group = groups.get(key);
+    if (group) {
+      for (const field of [...counterHeaderFields,'sourceReceiptNo']) {
+        const value = clean(row[field]);
+        const existing = clean(group.item[field]);
+        if (existing && value && existing!==value) {
+          throw new Error(`Counter receipt group ${explicitGroup} has conflicting ${labels[field==='sourceReceiptNo'?'receiptNo':field]} values.`);
+        }
+        if (!existing && value) group.item[field]=value;
+      }
+      group.lines.push(...lines);
+    } else {
+      const entry = {item:{...row},lines};
+      if (key) groups.set(key,entry);
+      items.push(entry);
+    }
+  }
+  return items.map(({item,lines})=>{
+    if (lines.length>counterSizeLimit) {
+      throw new Error(`A Counter receipt has more than ${counterSizeLimit} sizes. Split its sizes into separate receipt groups and try again.`);
+    }
+    const [primary,...extras] = lines;
+    Object.assign(item,primary);
+    if (extras.length) item.sizes=extras;
+    else delete item.sizes;
+    return item;
+  });
 }
 export function quantityTotal(rows) {
   const values = rows.map(row=>clean(row.quantity)).filter(Boolean);
@@ -126,7 +173,7 @@ export function amountFor(row) {
   return formatDecimal(roundDecimal(quantity.units*price.units,quantity.places+price.places,2),2);
 }
 export function totalFor(rows) {
-  const cents=rows.reduce((total,row)=>{
+  const cents=rows.flatMap(counterSizeLines).reduce((total,row)=>{
     const amount=decimalValue(amountFor(row));
     return amount ? total+roundDecimal(amount.units,amount.places,2) : total;
   },0n);
@@ -222,16 +269,13 @@ export function mappedRows(matrix, { details = {}, type = null } = {}) {
 }
 export function makeCSV(type, details, rows) {
   const delivery = type==='delivery';
-  const keys = ['type',...detailKeys,...types[type].columns];
-  const headings = keys.map(key => key === 'to' ? types[type].to : labels[key]);
-  if (delivery) {
-    keys.push('receiptGroup');
-    headings.push('Receipt Group');
-    rows = rows.flatMap((receipt,index)=>{
-      const sizes = receipt.sizes.filter(hasSizeValues);
-      return (sizes.length?sizes:[emptySize()]).map(size=>({...receipt,...size,receiptGroup:index+1}));
-    });
-  }
+  const keys = ['type',...detailKeys,...types[type].columns,'receiptGroup'];
+  const headings = keys.map(key=>key==='to'?types[type].to:key==='receiptGroup'?'Receipt Group':labels[key]);
+  rows = rows.flatMap((receipt,index)=>{
+    const sizes = delivery ? receipt.sizes.filter(hasSizeValues) : counterSizeLines(receipt);
+    const blank = delivery ? emptySize : emptyCounterSize;
+    return (sizes.length?sizes:[blank()]).map(size=>({...receipt,...size,receiptGroup:index+1}));
+  });
   const esc = value => {
     const text=String(value??'');
     const safe=/^[\t\r\n]|^\s*[=+\-@＝＋－＠]/u.test(text) ? "'"+text : text;

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { companies, maxReceiptBatch, type Draft } from '../receipts.ts';
+import { companies, maxCounterExtraSizes, maxReceiptBatch, type Draft } from '../receipts.ts';
 import { getSavedPdf, IssuanceError, issueReceiptBatch, listReceiptHistory, type ReceiptDatabase } from './issuance.ts';
 import { PdfLayoutError } from './receipt-pdf.ts';
 import { workspaceHeader } from '../workspace-access.ts';
@@ -99,7 +99,9 @@ function isDraft(value: unknown): value is Draft {
   if (value.type === 'delivery') {
     return isRows(value.stocks, ['stock', 'c', 'dr'], maxReceiptBatch, (stock) => isRows(stock.sizes, ['size', 'quantity', 'sacks', 'unfinished'], 7));
   }
-  return value.type === 'counter' && isRows(value.items, ['description', 'size', 'c', 'dr', 'quantity', 'price', 'amount'], maxReceiptBatch);
+  return value.type === 'counter' && isRows(value.items, ['description', 'size', 'c', 'dr', 'quantity', 'price', 'amount'], maxReceiptBatch,
+    ({ sizes }) => sizes === undefined || (Array.isArray(sizes) && sizes.length === 0)
+      || isRows(sizes, ['size', 'quantity', 'price', 'amount'], maxCounterExtraSizes));
 }
 
 export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig, verifyGoogle: VerifyGoogle) {

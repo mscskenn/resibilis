@@ -23,7 +23,7 @@ export const secondReceiptOffset = 407.945;
 
 let reading;
 export function pdfReader() {
-  reading ||= import(/* @vite-ignore */ pdfModule).then(lib => {
+  reading ||= import(/* @vite-ignore */ new URL(pdfModule, location.origin).href).then(lib => {
     lib.GlobalWorkerOptions.workerSrc = new URL(`${vendorPath}pdf.worker.min.mjs`, location.origin).href;
     return lib;
   }).catch(error => {

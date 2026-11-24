@@ -2,6 +2,7 @@ import { catalogProduct, catalogSize, catalogSizes, fungCompany } from './catalo
 
 export const companies = [fungCompany, 'CTG Garments', 'Fung’s Garments'] as const;
 export const maxReceiptBatch = 750;
+export const maxCounterExtraSizes = 6;
 export type ReceiptType = 'delivery' | 'counter';
 
 export interface Details {
@@ -27,15 +28,19 @@ export interface Stock {
   sizes: SizeRow[];
 }
 
-export interface CounterItem {
+export interface CounterSizeRow {
   id: string;
-  description: string;
   size: string;
-  c: string;
-  dr: string;
   quantity: string;
   price: string;
   amount: string;
+}
+
+export interface CounterItem extends CounterSizeRow {
+  description: string;
+  c: string;
+  dr: string;
+  sizes?: CounterSizeRow[];
 }
 
 export interface DeliveryDraft { type: 'delivery'; details: Details; stocks: Stock[] }
@@ -63,8 +68,12 @@ export function createStock(): Stock {
   return { id: crypto.randomUUID(), stock: '', c: '', dr: '', sizes: [createSize()] };
 }
 
+export function createCounterSize(): CounterSizeRow {
+  return { id: crypto.randomUUID(), size: '', quantity: '', price: '', amount: '' };
+}
+
 export function createItem(): CounterItem {
-  return { id: crypto.randomUUID(), description: '', size: '', c: '', dr: '', quantity: '', price: '', amount: '' };
+  return { ...createCounterSize(), description: '', c: '', dr: '' };
 }
 
 export function createDraft(type: 'delivery', now?: Date): DeliveryDraft;
@@ -92,8 +101,12 @@ export function stockHasData(stock: Stock) {
   return anyText(stock.stock, stock.c, stock.dr) || stock.sizes.some(sizeHasData);
 }
 
+export function counterSizeHasData(row: CounterSizeRow) {
+  return anyText(row.size, row.quantity, row.price, row.amount);
+}
+
 export function itemHasData(item: CounterItem) {
-  return anyText(item.description, item.size, item.c, item.dr, item.quantity, item.price, item.amount);
+  return anyText(item.description, item.c, item.dr) || counterSizeHasData(item) || (item.sizes?.some(counterSizeHasData) ?? false);
 }
 
 export function hasEdits(draft: Draft, baseline: Details) {
@@ -126,7 +139,7 @@ export function normalizeMoney(value: string) {
   return cents === undefined ? value : formatMoney(cents);
 }
 
-export function counterAmounts(item: Pick<CounterItem, 'quantity' | 'price' | 'amount'>) {
+export function counterAmounts(item: Pick<CounterSizeRow, 'quantity' | 'price' | 'amount'>) {
   const quantity = parseReceiptDecimal(item.quantity, 3);
   const price = parseReceiptDecimal(item.price, 2);
   const calculated = quantity !== undefined && price !== undefined
@@ -187,21 +200,36 @@ function deliveryReview(draft: DeliveryDraft, issues: Issues) {
   return { type: draft.type, issues, units };
 }
 
+function reviewCounterSize(row: CounterSizeRow, product: string | undefined, fieldPrefix: string, issues: Issues) {
+  const size = validateCatalogSize(row.size, product, `${fieldPrefix}-size`, issues);
+  validateQuantity(row.quantity, `${fieldPrefix}-quantity`, issues);
+  if (row.price.trim() && parseReceiptDecimal(row.price, 2) === undefined) issues[`${fieldPrefix}-price`] = 'Enter a non-negative price with up to two decimals.';
+  const amounts = counterAmounts(row);
+  if (row.amount.trim() && amounts.accepted === undefined) issues[`${fieldPrefix}-amount`] = 'Enter a non-negative amount with up to two decimals.';
+  const { id, price, quantity, amount } = row;
+  return { id, size, quantity, price, amount, fieldPrefix, ...amounts };
+}
+
 function counterReview(draft: CounterDraft, issues: Issues) {
   const catalog = isFungCompany(draft.details.company);
   let amountTotal = 0n;
-  const units = draft.items.filter(itemHasData).map((entry) => {
-    const prefix = `item-${entry.id}`;
-    const product = catalog ? catalogProduct(entry.description) : undefined;
+  const units = draft.items.filter(itemHasData).map(({ sizes: extras = [], ...primary }) => {
+    const prefix = `item-${primary.id}`;
+    const product = catalog ? catalogProduct(primary.description) : undefined;
     if (catalog && !product) issues[`${prefix}-description`] = 'Choose a Fung’s Garments product for Description.';
-    const size = validateCatalogSize(entry.size, product, `${prefix}-size`, issues);
-    const item = { ...entry, description: product ?? entry.description, size };
-    validateQuantity(item.quantity, `${prefix}-quantity`, issues);
-    if (item.price.trim() && parseReceiptDecimal(item.price, 2) === undefined) issues[`${prefix}-price`] = 'Enter a non-negative price with up to two decimals.';
-    const amounts = counterAmounts(item);
-    if (item.amount.trim() && amounts.accepted === undefined) issues[`${prefix}-amount`] = 'Enter a non-negative amount with up to two decimals.';
-    if (amounts.accepted !== undefined) amountTotal += amounts.accepted;
-    return { item, ...amounts };
+    const description = product ?? primary.description;
+    const first = reviewCounterSize(primary, product, prefix, issues);
+    const { size, calculated, accepted, overridden } = first;
+    const item = { ...primary, description, size };
+    const sizes = extras.filter(counterSizeHasData).map((row) => reviewCounterSize(row, product, `counter-size-${row.id}`, issues));
+    if (sizes.length > maxCounterExtraSizes) issues[`${prefix}-description`] = `The Counter template fits ${maxCounterExtraSizes + 1} size rows per receipt.`;
+    const lines = sizes.length && !counterSizeHasData(primary) ? sizes : [first, ...sizes];
+    let receiptTotal = accepted;
+    for (const row of sizes) {
+      if (row.accepted !== undefined) receiptTotal = (receiptTotal ?? 0n) + row.accepted;
+    }
+    amountTotal += receiptTotal ?? 0n;
+    return { item, calculated, accepted, overridden, sizes, lines, amountTotal: receiptTotal };
   });
   if (!units.length) issues[`item-${draft.items[0].id}-description`] = 'Add at least one item.';
   return { type: draft.type, issues, units, amountTotal };

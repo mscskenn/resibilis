@@ -31,3 +31,28 @@ test('blank placeholder rows preserve a saved draft revision and API input', () 
   assert.ok(invalid.error);
   assert.deepEqual(invalid.targets.get(invalid.error.field), { row: 1, field: 'price' });
 });
+
+test('keeps Counter sizes with their item and ignores blank size placeholders', () => {
+  const ids = new WeakMap<object, string>();
+  const id = (row: object) => {
+    const value = ids.get(row) ?? randomUUID();
+    ids.set(row, value);
+    return value;
+  };
+  const extra = { size: 'L', quantity: '3', price: '10.25', amount: '29.00' };
+  const row = { description: 'T-shirt', cut: '007', dr: '009', size: 'M', quantity: '2', price: '10.25', amount: '', sizes: [extra] };
+  const source = { details: { to: 'CTG Garments' as const, from: 'Joel Moscosa', date: '2026-11-24', receivedBy: '' }, items: [row] };
+  const result = prepareWorkspaceDraft('counter', source, id);
+  assert.equal(result.draft.type, 'counter');
+  if (result.draft.type !== 'counter') throw new Error('Expected a Counter draft');
+  assert.deepEqual(result.draft.items[0].sizes, [{ ...extra, id: id(extra) }]);
+  row.sizes.push({ size: '', quantity: '', price: '', amount: '' });
+  assert.equal(prepareWorkspaceDraft('counter', source, id).revision, result.revision);
+  assert.deepEqual(result.targets.get(`counter-size-${id(extra)}-price`), { row: 0, field: 'price', size: 1 });
+  const firstBlank = { ...row, size: '', quantity: '', price: '', amount: '' };
+  const promoted = { ...row, ...extra, sizes: [] };
+  assert.equal(
+    prepareWorkspaceDraft('counter', { ...source, items: [firstBlank] }, id).revision,
+    prepareWorkspaceDraft('counter', { ...source, items: [promoted] }, id).revision,
+  );
+});

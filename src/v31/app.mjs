@@ -1,5 +1,10 @@
 import { catalogProduct, catalogSize, catalogSizes, closeProductMenu, destroyProductMenu, fungCompany, productControl } from './catalog.mjs';
-import { activeReceipts, activeRows, amountFor, clean, deliveryHeaderFields, deliverySizeFields, deliverySizeLimit, emptyReceipt, emptyRow, emptySize, emptyStock, groupDeliveryRows, hasSizeValues, labels, makeCSV, money, parseDelimited, quantityTotal, receiptsPerSheet, totalFor, types } from './core.mjs';
+import {
+  activeReceipts, amountFor, clean, counterSizeFields, counterSizeHasData, counterSizeLimit, counterSizeLines,
+  deliveryHeaderFields, deliverySizeFields, deliverySizeLimit, emptyCounterSize, emptyReceipt, emptyRow, emptySize,
+  emptyStock, groupCounterRows, groupDeliveryRows, hasSizeValues, labels, makeCSV, money, parseDelimited,
+  quantityTotal, receiptsPerSheet, totalFor, types,
+} from './core.mjs';
 import { renderPdfPreview } from './pdf-preview.mjs';
 
 // v31 workspace markup and event handling, adapted to the authenticated receipt API.
@@ -195,18 +200,23 @@ export function mountWorkspace(root, services) {
     select.removeAttribute('aria-describedby');
     setSizeOptions(select,sizes,row.size);
   }
-  function cellInput(key,index) {
-    const row=current().items[index];
-    const input=key==='size'?itemSize(row.size,row.description):createField(key,row[key],key==='description'?'Item description':'');
+  function counterLine(item, sizeIndex) {
+    return sizeIndex ? item.sizes[sizeIndex - 1] : item;
+  }
+  function cellInput(key,index,sizeIndex=0) {
+    const item=current().items[index];
+    const row=counterLine(item,sizeIndex);
+    const input=key==='size'?itemSize(row.size,item.description):createField(key,row[key],key==='description'?'Item description':'');
     input.dataset.cell=key;
     input.dataset.row=index;
+    if (sizeIndex) input.dataset.counterSize=sizeIndex;
     input.enterKeyHint=mobile.matches && mode==='cards' && key===types[type].columns.at(-1)?'done':'next';
-    input.setAttribute('aria-label',`${labels[key]}, row ${index+1}`);
+    input.setAttribute('aria-label',`${labels[key]}, row ${index+1}${sizeIndex ? `, size ${sizeIndex+1}` : ''}`);
     if (key==='amount' && !clean(row.amount) && amountFor(row)) input.placeholder=amountFor(row);
     return input;
   }
-  function itemControl(key,index) {
-    const input=cellInput(key,index);
+  function itemControl(key,index,sizeIndex=0) {
+    const input=cellInput(key,index,sizeIndex);
     return key==='description' && usesProductCatalog()?productControl(input,labels[key]):input;
   }
   function itemField(labelText,control,id,wide=false) {
@@ -235,6 +245,31 @@ export function mountWorkspace(root, services) {
     button.dataset.remove=index;
     return button;
   }
+  function counterSizeButton(row,index,action,sizeIndex=0) {
+    const button=action==='remove'?removeButton('Remove size',sizeIndex):element('button',undefined,'button add-size');
+    button.type='button';
+    button.dataset.counterSizeAction=action;
+    button.dataset.counterItem=index;
+    button.dataset.counterSizeIndex=sizeIndex;
+    if (action==='add') {
+      addIcon(button,'plus');
+      button.append('Add size');
+      button.setAttribute('aria-label',`Add size to item ${index+1}`);
+      button.disabled=(row.sizes?.length ?? 0) + 1 >= counterSizeLimit;
+      if (button.disabled) button.title=`Maximum ${counterSizeLimit} sizes per receipt.`;
+    } else button.setAttribute('aria-label',`Remove size ${sizeIndex+1} from item ${index+1}`);
+    return button;
+  }
+  function counterActions(row,index,{removeItem=false}={}) {
+    const actions=element('div',undefined,'counter-size-actions');
+    actions.append(counterSizeButton(row,index,'add'));
+    if (row.sizes?.length) actions.append(counterSizeButton(row,index,'remove'));
+    if (removeItem) actions.append(deleteButton(index));
+    if ((row.sizes?.length ?? 0) + 1 >= counterSizeLimit) {
+      actions.append(element('small',`Maximum ${counterSizeLimit} sizes per receipt.`,'size-limit'));
+    }
+    return actions;
+  }
   const itemTitle=(row,index,kind=type)=>clean(row[types[kind].titleKey]) || `Item ${index+1}`;
   function renderCard(row,index,columns) {
     const phone=mobile.matches;
@@ -256,11 +291,18 @@ export function mountWorkspace(root, services) {
       cells.append(itemField(labels[key],itemControl(key,index),`item-${key}-${index}`,key===types[type].titleKey));
     }
     card.append(cells);
-    if (phone) {
-      const actions=element('div',undefined,'remove-action');
-      actions.append(deleteButton(index));
-      card.append(actions);
+    for (const [sizeOffset] of (row.sizes ?? []).entries()) {
+      const sizeIndex=sizeOffset+1;
+      const sizeCard=element('fieldset',undefined,'counter-size-card');
+      sizeCard.append(element('legend',`Size ${sizeIndex+1}`));
+      const fields=element('div',undefined,'row-card-inputs');
+      for (const key of counterSizeFields) {
+        fields.append(itemField(labels[key],itemControl(key,index,sizeIndex),`item-${index}-size-${sizeIndex}-${key}`));
+      }
+      sizeCard.append(fields,counterSizeButton(row,index,'remove',sizeIndex));
+      card.append(sizeCard);
     }
+    card.append(counterActions(row,index,{removeItem:phone}));
     return card;
   }
   function deliveryField(key,value,group,sizeIndex) {
@@ -393,7 +435,19 @@ export function mountWorkspace(root, services) {
         num.scope='row';
         line.append(num);
         for (const key of columns) line.insertCell().append(itemControl(key,index));
-        line.insertCell().append(deleteButton(index));
+        line.insertCell().append(counterActions(row,index,{removeItem:true}));
+        for (const [sizeOffset] of (row.sizes ?? []).entries()) {
+          const sizeIndex=sizeOffset+1;
+          const extra=body.insertRow();
+          extra.className='counter-extra-line';
+          extra.insertCell();
+          for (const key of columns) {
+            const cell=extra.insertCell();
+            if (key==='description') cell.textContent=`Size ${sizeIndex+1}`;
+            if (counterSizeFields.includes(key)) cell.append(itemControl(key,index,sizeIndex));
+          }
+          extra.insertCell().append(counterSizeButton(row,index,'remove',sizeIndex));
+        }
       });
       frame.append(table);root.append(frame);
     } else {
@@ -412,9 +466,10 @@ export function mountWorkspace(root, services) {
     updateStepProgress();
     if (step===2) renderMobileReview();
   }
-  function focusCell(index,key=types[type].titleKey) {
+  function focusCell(index,key=types[type].titleKey,sizeIndex=0) {
     if (type==='delivery') return focusDeliveryField(index,key);
-    const input=q('item-editor').querySelector(`[data-row="${index}"][data-cell="${key}"]`);
+    const size=sizeIndex ? `[data-counter-size="${sizeIndex}"]` : ':not([data-counter-size])';
+    const input=q('item-editor').querySelector(`[data-row="${index}"][data-cell="${key}"]${size}`);
     const card=input?.closest('details');
     if (card) card.open=true;
     input?.focus();
@@ -436,6 +491,16 @@ export function mountWorkspace(root, services) {
     }
     const title=itemTitle(row,index,kind);
     item.append(element('strong',row.receiptNo?`${row.receiptNo} · ${title}`:title));
+    if (row.sizes?.some(counterSizeHasData)) {
+      const references=[row.cut?`C# ${row.cut}`:'',row.dr?`DR# ${row.dr}`:''].filter(Boolean);
+      if (references.length) item.append(element('small',references.join(' · ')));
+      for (const [lineIndex,line] of counterSizeLines(row).entries()) {
+        const values=[sizeTitle(line,lineIndex),line.quantity && `Qty ${line.quantity}`,line.price && `Price ${line.price}`,amountFor(line) && `Amount ${amountFor(line)}`];
+        item.append(element('small',values.filter(Boolean).join(' · '),'delivery-review-size'));
+      }
+      item.append(element('small',`Receipt total ${money(totalFor([row]))}`,'delivery-review-total'));
+      return item;
+    }
     const columns=types[kind].columns.filter(key=>key!==types[kind].titleKey);
     const values=columns.map(key=>[
       key==='quantity'?'Qty':labels[key],clean(key==='amount'?amountFor(row):row[key])
@@ -553,7 +618,7 @@ export function mountWorkspace(root, services) {
     if (event.target.matches('details[data-item]') && event.target.open) openItem=Number(event.target.dataset.item);
   },true);
   q('item-editor').addEventListener('input',event=>{
-    const {row,cell,stockGroup,stockField,sizeIndex}=event.target.dataset;
+    const {row,cell,stockGroup,stockField,sizeIndex,counterSize}=event.target.dataset;
     if (stockField) {
       const receipt=current().items[Number(stockGroup)];
       const size=sizeIndex===undefined?null:receipt.sizes[Number(sizeIndex)];
@@ -585,10 +650,13 @@ export function mountWorkspace(root, services) {
     }
     if (!cell) return;
     const item=current().items[Number(row)];
-    item[cell]=event.target.value;
+    const sizeLine=counterLine(item,Number(counterSize)||0);
+    sizeLine[cell]=event.target.value;
     if (cell==='description' && usesProductCatalog()) {
-      const select=q('item-editor').querySelector(`select[data-row="${row}"][data-cell="size"]`);
-      updateProductSize(select,catalogSizes(item.description),item);
+      const sizes=catalogSizes(item.description);
+      for (const select of q('item-editor').querySelectorAll(`select[data-row="${row}"][data-cell="size"]`)) {
+        updateProductSize(select,sizes,counterLine(item,Number(select.dataset.counterSize)||0));
+      }
     }
     const title=event.target.closest('details')?.querySelector('.row-card-summary');
     if (title) title.textContent=itemTitle(item,Number(row));
@@ -597,13 +665,36 @@ export function mountWorkspace(root, services) {
       event.target.removeAttribute('aria-describedby');
       status();
     }
-    if (type==='counter') {
-      const input=q('item-editor').querySelector(`[data-row="${row}"][data-cell="amount"]`);
-      input.placeholder=amountFor({...current().items[Number(row)],amount:''});
-    }
+    const selector=counterSize ? `[data-counter-size="${counterSize}"]` : ':not([data-counter-size])';
+    const amount=q('item-editor').querySelector(`[data-row="${row}"][data-cell="amount"]${selector}`);
+    amount.placeholder=amountFor({...sizeLine,amount:''});
     updateSummary();
   });
   q('item-editor').addEventListener('click',event=>{
+    const counterButton=event.target.closest('[data-counter-size-action]');
+    if (counterButton) {
+      const index=Number(counterButton.dataset.counterItem);
+      const item=current().items[index];
+      const sizes=item.sizes ??= [];
+      const sizeIndex=Number(counterButton.dataset.counterSizeIndex);
+      let focusIndex;
+      if (counterButton.dataset.counterSizeAction==='add') {
+        if (sizes.length+1>=counterSizeLimit) return;
+        sizes.push(emptyCounterSize());
+        focusIndex=sizes.length;
+      } else if (sizeIndex) {
+        sizes.splice(sizeIndex-1,1);
+        focusIndex=Math.min(sizeIndex,sizes.length);
+      } else {
+        if (!sizes.length) return;
+        Object.assign(item,sizes.shift());
+        focusIndex=0;
+      }
+      openItem=index;
+      renderItems();
+      if (focusCell(index,'size',focusIndex)?.disabled) focusCell(index,'description');
+      return;
+    }
     const stockButton=event.target.closest('[data-stock-action]');
     if (stockButton) {
       const {stockAction,stockGroup,sizeIndex}=stockButton.dataset;
@@ -643,7 +734,7 @@ export function mountWorkspace(root, services) {
     else focusCell(openItem);
   });
   q('item-editor').addEventListener('keydown',event=>{
-    const {cell,row,stockGroup,stockField,sizeIndex}=event.target.dataset;
+    const {cell,row,stockGroup,stockField,sizeIndex,counterSize}=event.target.dataset;
     if (event.target.matches('select') || (!cell && !stockField) || event.key!=='Enter' || event.isComposing) return;
     event.preventDefault();
     if (stockField) {
@@ -653,6 +744,13 @@ export function mountWorkspace(root, services) {
       if (next) focusDeliveryField(group,next,sizeIndex);
       else if (sizeIndex===undefined) focusDeliveryField(group,'size',openSizes.get(current().items[group])??0);
       else event.target.closest('[data-stock]').querySelector('[data-stock-action="add-size"]:enabled')?.focus();
+      return;
+    }
+    if (counterSize) {
+      const column=counterSizeFields.indexOf(cell);
+      const next=counterSizeFields[column+1];
+      if (next) focusCell(Number(row),next,Number(counterSize));
+      else event.target.blur();
       return;
     }
     if (mobile.matches && mode==='cards') {
@@ -667,7 +765,7 @@ export function mountWorkspace(root, services) {
     focusCell(index,cell);
   });
   q('item-editor').addEventListener('paste',event=>{
-    const {row,cell,stockGroup,stockField,sizeIndex}=event.target.dataset;
+    const {row,cell,stockGroup,stockField,sizeIndex,counterSize}=event.target.dataset;
     const clipboard=event.clipboardData?.getData('text/plain')||'';
     if ((!cell && sizeIndex===undefined) || !clipboard.includes('\t') && !clipboard.trimEnd().includes('\n')) return;
     if (stockField) {
@@ -695,6 +793,24 @@ export function mountWorkspace(root, services) {
     let values;
     try {values=parseDelimited(clipboard.replace(/\r?\n$/,''),'\t');}
     catch(error) {status(error.message,'error');return;}
+    if (counterSize) {
+      const first=Number(counterSize);
+      const column=counterSizeFields.indexOf(cell);
+      if (first+values.length>counterSizeLimit || values.some(line=>column+line.length>counterSizeFields.length)) {
+        status(`Select the first matching field. A Counter receipt can hold ${counterSizeLimit} sizes.`,'error');
+        return;
+      }
+      const sizes=current().items[firstRow].sizes;
+      for (const [offset,line] of values.entries()) {
+        const entry=sizes[first+offset-1] ??= emptyCounterSize();
+        for (const [field,value] of line.entries()) entry[counterSizeFields[column+field]]=value;
+      }
+      openItem=firstRow;
+      renderItems();
+      focusCell(firstRow,cell,first);
+      status(`Pasted ${values.length} size ${values.length===1?'row':'rows'}.`);
+      return;
+    }
     if (values.length>750 || values.some(line=>line.length+start>keys.length)) {
       status('Select the first matching cell and paste up to the number of columns in this receipt.','error');return;
     }
@@ -764,7 +880,7 @@ export function mountWorkspace(root, services) {
   });
   function importedRows(kind) {
     if (kind==='delivery') return activeReceipts(kind,groupDeliveryRows(imported.items));
-    return activeRows(kind,imported.items);
+    return groupCounterRows(imported.items);
   }
   function showImport(name) {
     const root=q('import-review');
@@ -805,8 +921,12 @@ export function mountWorkspace(root, services) {
         for (const key of cols) heading.append(element('th',labels[key]));
         const body=table.createTBody();
         for (const item of rows.slice(0,12)) {
-          const row=body.insertRow();
-          for (const key of cols) row.insertCell().textContent=key==='amount'?amountFor(item):item[key]??'';
+          const sizes=counterSizeLines(item);
+          for (const size of sizes.length ? sizes : [emptyCounterSize()]) {
+            const values={...item,...size};
+            const row=body.insertRow();
+            for (const key of cols) row.insertCell().textContent=key==='amount'?amountFor(size):values[key]??'';
+          }
         }
         wrap.append(table);root.append(wrap);
       }
@@ -967,7 +1087,7 @@ export function mountWorkspace(root, services) {
       input = q('details-fields').querySelector('[data-header="' + target.header + '"]');
     } else {
       if (mobile.matches) goToStep(1);
-      input = 'group' in target ? focusDeliveryField(target.group, target.field, target.size) : focusCell(target.row, target.field);
+      input = 'group' in target ? focusDeliveryField(target.group, target.field, target.size) : focusCell(target.row, target.field, target.size);
     }
     status(message, 'error');
     if (input) {

@@ -1,14 +1,14 @@
-import { itemHasData, reviewDraft, sizeHasData, stockHasData, type CounterItem, type Details, type Draft, type ReceiptType, type SizeRow, type Stock } from '../receipts.ts';
+import { itemHasData, reviewDraft, sizeHasData, stockHasData, type CounterItem, type CounterSizeRow, type Details, type Draft, type ReceiptType, type SizeRow, type Stock } from '../receipts.ts';
 
 type LegacySize = { size: string; quantity: string; sack: string; unfinished: string };
 type LegacyStock = { stock: string; cut: string; dr: string; sizes: LegacySize[] };
-type LegacyItem = Omit<CounterItem, 'id' | 'c'> & { cut: string };
+type LegacyItem = Omit<CounterItem, 'id' | 'c' | 'sizes'> & { cut: string; sizes?: Omit<CounterSizeRow, 'id'>[] };
 export type WorkspaceDraft = {
   details: { to: Details['company']; from: string; date: string; receivedBy: string };
   items: (LegacyStock | LegacyItem)[];
 };
 
-export type FieldTarget = { header: string } | { group: number; field: string; size?: number } | { row: number; field: string };
+export type FieldTarget = { header: string } | { group: number; field: string; size?: number } | { row: number; field: string; size?: number };
 
 export function prepareWorkspaceDraft(type: ReceiptType, source: WorkspaceDraft, id: (row: object) => string) {
   const { to, from, date, receivedBy } = source.details;
@@ -42,7 +42,22 @@ export function prepareWorkspaceDraft(type: ReceiptType, source: WorkspaceDraft,
         targets.set(`item-${itemId}-${key}`, { row, field: key === 'c' ? 'cut' : key });
       }
       const { description, size, cut, dr, quantity, price, amount } = entry;
-      return { id: itemId, description: description.trim(), size: size.trim(), c: cut.trim(), dr: dr.trim(), quantity: quantity.trim(), price: price.trim(), amount: amount.trim() };
+      let first = { size: size.trim(), quantity: quantity.trim(), price: price.trim(), amount: amount.trim() };
+      const sizes = (entry.sizes ?? []).flatMap((line, index): CounterSizeRow[] => {
+        const values = { size: line.size.trim(), quantity: line.quantity.trim(), price: line.price.trim(), amount: line.amount.trim() };
+        if (!Object.values(values).some(Boolean)) return [];
+        const sizeId = id(line);
+        for (const field of Object.keys(values)) targets.set(`counter-size-${sizeId}-${field}`, { row, field, size: index + 1 });
+        return [{ id: sizeId, ...values }];
+      });
+      if (sizes.length && !Object.values(first).some(Boolean)) {
+        const { id: promotedId, ...values } = sizes.shift()!;
+        first = values;
+        for (const field of Object.keys(values)) {
+          targets.set(`item-${itemId}-${field}`, targets.get(`counter-size-${promotedId}-${field}`)!);
+        }
+      }
+      return { id: itemId, description: description.trim(), c: cut.trim(), dr: dr.trim(), ...first, ...(sizes.length ? { sizes } : {}) };
     });
     const items = allItems.filter(itemHasData);
     draft = { type, details, items: items.length ? items : allItems.slice(0, 1) };

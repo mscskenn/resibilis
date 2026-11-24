@@ -89,6 +89,54 @@ test('an issuance key detects changes to printed Counter formatting', async () =
   assert.equal((await listReceiptHistory(database, owner)).length, 1);
 });
 
+test('added Counter sizes are stored under the same number and included in retries', async () => {
+  const owner = await provisionReceiptOwner(database, 'test-owner-counter-sizes', { delivery: 1n, counter: 15n });
+  const draft = counter();
+  const key = randomUUID();
+  const lines = [{ id: randomUUID(), size: 'L', quantity: '3', price: '2.50', amount: '' }];
+  Object.assign(draft.items[0], { sizes: lines });
+  const issued = await issueReceiptBatch(database, owner, draft, key);
+  assert.deepEqual(issued.receiptNumbers, ['C015', 'C016']);
+  const snapshot = await pg.query<{ sizes: object; total: string }>(`SELECT snapshot->'sizes' AS sizes, snapshot->>'amountTotal' AS total
+    FROM issued_receipts WHERE export_id = $1 AND receipt_number = 'C015'`, [issued.id]);
+  assert.deepEqual(snapshot.rows, [{
+    sizes: [{ size: 'L', quantity: '3', price: '2.50', amount: '7.50', calculatedAmount: '7.50' }], total: '12.49',
+  }]);
+  lines.push({ id: randomUUID(), size: ' ', quantity: '', price: '', amount: '' });
+  assert.deepEqual(await issueReceiptBatch(database, owner, draft, key), issued);
+  lines[0].size = 'XL';
+  await assert.rejects(issueReceiptBatch(database, owner, draft, key), /different draft/);
+  assert.deepEqual((await issueReceiptBatch(database, owner, draft, randomUUID())).receiptNumbers, ['C017', 'C018']);
+});
+
+test('moving a single Counter size to an added field replays a previously saved flat receipt', async () => {
+  const owner = await provisionReceiptOwner(database, 'test-owner-flat-counter', { delivery: 1n, counter: 1n });
+  const draft = counter();
+  draft.items.length = 1;
+  const key = randomUUID();
+  const item = draft.items[0];
+  item.price = '2.5';
+
+  const issued = await issueReceiptBatch(database, owner, draft, key);
+  const oldUnit = {
+    details: { company: 'CTG Garments', from: 'Joel Moscosa', date: '2026-11-23', receivedBy: '' },
+    description: 'Office polo', size: 'M', c: '', dr: '', quantity: '2', price: '2.5', amount: '4.99', calculatedAmount: '5.00',
+  };
+  const oldChecksum = (price: string) => createHash('sha256')
+    .update(JSON.stringify({ type: 'counter', units: [{ ...oldUnit, price }] })).digest('hex');
+  const { rows: [{ input_checksum }] } = await pg.query<{ input_checksum: string }>(
+    'SELECT input_checksum FROM receipt_exports WHERE id = $1', [issued.id]);
+  assert.equal(input_checksum, oldChecksum('2.5'));
+
+  const { size, quantity, price, amount } = item;
+  Object.assign(item, { size: '', quantity: '', price: '', amount: '', sizes: [{ id: randomUUID(), size, quantity, price, amount }] });
+  assert.deepEqual(await issueReceiptBatch(database, owner, draft, key), issued);
+  await pg.query("UPDATE receipt_exports SET template_version = 'a4-v1', input_checksum = $2 WHERE id = $1", [issued.id, oldChecksum('2.50')]);
+  assert.deepEqual(await issueReceiptBatch(database, owner, draft, key), { ...issued, templateVersion: 'a4-v1' });
+  const saved = await getSavedPdf(database, owner, issued.id);
+  assert.equal(saved?.checksum, issued.checksum);
+});
+
 test('History and direct PDF retrieval are owner-scoped and checksums detect changed bytes', async () => {
   const primary = await provisionReceiptOwner(database, 'test-owner-d', { delivery: 1n, counter: 1n });
   const secondary = await provisionReceiptOwner(database, 'test-owner-e', { delivery: 1n, counter: 1n });

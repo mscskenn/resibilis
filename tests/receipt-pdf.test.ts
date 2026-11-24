@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import fontkit from '@pdf-lib/fontkit';
 import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { createDraft, createItem, createSize, type Draft } from '../src/receipts.ts';
 import { prepareReceiptPdf, PdfLayoutError } from '../src/server/receipt-pdf.ts';
@@ -24,6 +26,13 @@ function sampleCounter(count: number) {
     quantity: '12', price: '35.00', amount: '419.00',
   }));
   return draft;
+}
+
+async function firstPageCommands(bytes: Uint8Array) {
+  const doc = await PDFDocument.load(bytes);
+  assert.equal(doc.getPageCount(), 1);
+  const contents = doc.getPage(0).node.lookup(PDFName.of('Contents'), PDFArray);
+  return new TextDecoder().decode(decodePDFRawStream(contents.lookup(0, PDFRawStream)).decode());
 }
 
 test('one, two, and three units produce the correct count of A4 portrait sheets', async () => {
@@ -50,6 +59,51 @@ test('a prepared batch requires one distinct number from its series per receipt'
   for (const numbers of [['C001'], ['D001', 'D002'], ['C001', 'C001'], ['C000', 'C002']]) {
     await assert.rejects(prepared.render(numbers), /receipt number/i);
   }
+});
+
+test('Counter prints added size lines and their total in the first numbered slot', async () => {
+  const draft = sampleCounter(1);
+  Object.assign(draft.items[0], {
+    description: 'Office polo', dr: '004567', sizes: [
+      { id: 'second', size: 'M', quantity: '3', price: '2.50', amount: '' },
+      { id: 'blank', size: ' ', quantity: '', price: '', amount: '' },
+      { id: 'third', size: 'S', quantity: '4', price: '1', amount: '4.25' },
+    ],
+  });
+  const prepared = await prepareReceiptPdf(draft);
+  assert.equal(prepared.receiptCount, 1);
+
+  const commands = await firstPageCommands(await prepared.render(['C001']));
+  const printed = [...commands.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm\s+(<[A-F0-9]+>) Tj/g)]
+    .map(([, y, text]) => ({ y: Number(y), text }));
+  const measurements = await PDFDocument.create();
+  measurements.registerFontkit(fontkit);
+  const font = await measurements.embedFont(await readFile(new URL('../src/server/templates/NotoSans-Regular.ttf', import.meta.url)));
+  const positions = (value: string) => printed.filter(({ text }) => text === String(font.encodeText(value))).map(({ y }) => y);
+
+  for (const shared of ['C001', 'Office polo', '00221', '004567']) assert.equal(positions(shared).length, 1, shared);
+  const [primaryY] = positions('XL');
+  const [secondY] = positions('M');
+  const [thirdY] = positions('S');
+  assert.equal(primaryY - secondY, 22.5);
+  assert.equal(secondY - thirdY, 22.5);
+  assert.deepEqual(positions('7.50'), [secondY]);
+  assert.deepEqual(positions('4.25'), [thirdY]);
+  assert.equal(positions('430.75').length, 1);
+  assert.ok(positions('430.75')[0] < thirdY);
+});
+
+test('an added Counter size fills the first line when the original size fields are blank', async () => {
+  const draft = sampleCounter(1);
+  const original = await prepareReceiptPdf(draft);
+  const { size, quantity, price, amount } = draft.items[0];
+  Object.assign(draft.items[0], {
+    size: '', quantity: '', price: '', amount: '', sizes: [{ id: 'added', size, quantity, price, amount }],
+  });
+  const promoted = await prepareReceiptPdf(draft);
+  assert.equal(await firstPageCommands(await promoted.render(['C001'])), await firstPageCommands(await original.render(['C001'])));
+  draft.items[0].sizes![0].size = 'W'.repeat(60);
+  await assert.rejects(prepareReceiptPdf(draft), { field: 'counter-size-added-size' });
 });
 
 test('the receipt values embed the complete font from the pinned v31 design', async () => {

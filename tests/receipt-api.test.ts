@@ -96,6 +96,25 @@ test('admits only invited or provisioned accounts and isolates their receipts an
     assert.equal((await send('session', 'POST', { credential: 'replay', inviteToken: token }, nextCookie)).status, 403);
     assert.deepEqual(await (await send('session', 'POST', { credential: 'invited' }, nextCookie)).json(), { authenticated: true, workspaceId: invitedWorkspace });
 
+    const counter = createDraft('counter');
+    counter.details.company = 'CTG Garments';
+    const sizes = [{ id: randomUUID(), size: 'L', quantity: '2', price: '-1', amount: '' }];
+    Object.assign(counter.items[0], { description: 'Polo', size: 'M', sizes });
+    const issueCounter = () => send('receipts', 'POST', { draft: counter, issueKey: randomUUID() }, cookie, origin, firstWorkspace);
+    const invalidSize = await issueCounter();
+    assert.equal(invalidSize.status, 422);
+    assert.equal((await invalidSize.json()).field, `counter-size-${sizes[0].id}-price`);
+    sizes[0].price = '1';
+    sizes.push({ ...sizes[0] });
+    assert.equal((await issueCounter()).status, 422);
+    sizes.pop();
+    sizes.push(...Array.from({ length: 6 }, () => ({ id: randomUUID(), size: 'M', quantity: '1', price: '1', amount: '' })));
+    assert.equal((await issueCounter()).status, 422);
+    sizes.pop();
+    const issuedCounter = await issueCounter();
+    assert.equal(issuedCounter.status, 200);
+    assert.deepEqual((await issuedCounter.json()).receiptNumbers, ['C001']);
+
     assert.equal((await send('session', 'DELETE', undefined, cookie, origin, firstWorkspace)).status, 204);
     assert.equal((await send(`pdf/${item.id}`, 'GET', undefined, cookie)).status, 401);
   } finally {

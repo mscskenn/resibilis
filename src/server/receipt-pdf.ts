@@ -196,21 +196,26 @@ function layoutReceipts(draft: Draft, review: ReturnType<typeof reviewDraft>, fo
     });
   }
 
-  return review.units.map(({ item, accepted }) => {
+  return review.units.map(({ item, lines, amountTotal }) => {
     const layout = new ReceiptLayout(font, characters);
     const id = `item-${item.id}`;
-    const total = accepted === undefined ? '' : formatMoney(accepted);
+    const total = amountTotal === undefined ? '' : formatMoney(amountTotal);
     sharedDetails(layout, 'counter', draft.details);
-    layout.row('counter', 0, [
-      [`${id}-description`, 'Description', item.description],
-      [`${id}-size`, 'Size', item.size],
-      [`${id}-c`, 'C#', item.c],
-      [`${id}-dr`, 'DR#', item.dr],
-      [`${id}-quantity`, 'Quantity', item.quantity],
-      [`${id}-price`, 'Price', item.price],
-      [`${id}-amount`, 'Amount', item.amount.trim() || total],
-    ]);
-    layout.total([`${id}-amount`, 'Total amount', total], layouts.counter.total);
+    lines.forEach((row, index) => {
+      const first = index === 0;
+      const prefix = row.fieldPrefix;
+      const amount = row.accepted === undefined ? '' : row.amount.trim() || formatMoney(row.accepted);
+      layout.row('counter', index, [
+        [`${id}-description`, 'Description', first ? item.description : ''],
+        [`${prefix}-size`, 'Size', row.size],
+        [`${id}-c`, 'C#', first ? item.c : ''],
+        [`${id}-dr`, 'DR#', first ? item.dr : ''],
+        [`${prefix}-quantity`, 'Quantity', row.quantity],
+        [`${prefix}-price`, 'Price', row.price],
+        [`${prefix}-amount`, 'Amount', amount],
+      ]);
+    });
+    layout.total([`${lines[0].fieldPrefix}-amount`, 'Total amount', total], layouts.counter.total);
     return layout.text;
   });
 }
