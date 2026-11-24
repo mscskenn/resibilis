@@ -260,6 +260,17 @@ input:not([type=file]):focus, select:focus { border-color: var(--focus); }
 .modal-head { border-bottom: 1px solid var(--line); }
 .modal-head p { margin-top: 4px; color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
 .modal-foot { border-top: 1px solid var(--line); justify-content: flex-end; flex-wrap: wrap; }
+#download-pdf[data-downloading] { opacity: 1; cursor: progress; }
+#download-pdf[data-downloading] [data-icon=download], .download-spinner { display: none; }
+#download-pdf[data-downloading] .download-spinner { display: block; }
+.download-spinner {
+  width: 17px; height: 17px; flex: none; border: 2px solid currentColor;
+  border-inline-end-color: transparent; border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .download-spinner { animation: download-spin .75s linear infinite; }
+}
+@keyframes download-spin { to { transform: rotate(360deg); } }
 .modal-body { padding: 16px; overflow: auto; }
 .modal-body p { margin-bottom: 8px; color: var(--muted); }
 .review-details { display: grid; grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); gap: 8px; font-size: .9rem; margin: 0 0 14px; }

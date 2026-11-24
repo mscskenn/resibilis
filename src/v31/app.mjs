@@ -1163,7 +1163,14 @@ export function mountWorkspace(root, services) {
   const rowIds = new WeakMap();
   const pdfDialog = q('pdf-dialog');
   const download = q('download-pdf');
+  const downloadLabel = q('download-pdf-label');
+  const minimumDownloadFeedbackMs = 600;
   let previewRequest;
+  function setDownloading(pending) {
+    download.disabled = pending;
+    download.toggleAttribute('data-downloading', pending);
+    downloadLabel.textContent = pending ? 'Downloading…' : 'Download PDF';
+  }
   function rowId(row) {
     if (!rowIds.has(row)) rowIds.set(row, crypto.randomUUID());
     return rowIds.get(row);
@@ -1305,17 +1312,21 @@ export function mountWorkspace(root, services) {
       download.onclick = async () => {
         if (!isCurrent()) return;
         downloadAttempted = true;
-        download.disabled = true;
+        setDownloading(true);
         statusNode.textContent = 'Preparing PDF download…';
         try {
-          const blob = await getPdfFile();
+          // Let the download state paint even when the preview already holds the PDF.
+          const [blob] = await Promise.all([
+            getPdfFile(),
+            new Promise(resolve => setTimeout(resolve, minimumDownloadFeedbackMs)),
+          ]);
           if (!isCurrent()) return;
           downloadFile(blob, entry.filename);
         } catch (error) {
           if (!isCurrent()) return;
           if (error.status === 401) { services.expire(); return; }
           statusNode.textContent = 'Couldn’t start the PDF download. The receipt is saved in History. Try again.';
-          download.disabled = false;
+          setDownloading(false);
           return;
         }
         showConfirmation(entry);
@@ -1348,6 +1359,7 @@ export function mountWorkspace(root, services) {
     previewRequest = undefined;
     q('retry-history').onclick = null;
     download.onclick = null;
+    setDownloading(false);
     q('pdf-pages').replaceChildren();
   });
   const signOut = q('workspace-sign-out');

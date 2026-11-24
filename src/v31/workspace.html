@@ -126,7 +126,13 @@
   <dialog id="pdf-dialog" class="modal pdf-modal" aria-labelledby="pdf-title">
     <header class="modal-head"><div><h2 id="pdf-title">Receipt preview</h2><p id="pdf-status" role="status"></p></div><button class="button secondary close" aria-label="Close preview">Done</button></header>
     <div class="pdf-pages" id="pdf-pages"></div>
-    <footer class="modal-foot"><button class="button secondary" type="button" id="retry-history" hidden>Retry saving</button><a class="button secondary" id="open-pdf" target="_blank" rel="noopener"><span data-icon="external"></span>Open or print</a><button type="button" class="button primary" id="download-pdf" disabled><span data-icon="download"></span>Download PDF</button></footer>
+    <footer class="modal-foot">
+      <button class="button secondary" type="button" id="retry-history" hidden>Retry saving</button>
+      <a class="button secondary" id="open-pdf" target="_blank" rel="noopener"><span data-icon="external"></span>Open or print</a>
+      <button type="button" class="button primary" id="download-pdf" disabled>
+        <span data-icon="download"></span><span class="download-spinner" aria-hidden="true"></span><span id="download-pdf-label">Download PDF</span>
+      </button>
+    </footer>
   </dialog>
   <dialog id="history-dialog" class="modal history-modal" aria-labelledby="history-title">
     <header class="modal-head">
