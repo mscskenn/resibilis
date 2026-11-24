@@ -15,13 +15,13 @@ async function createLocalWorkspace() {
   const { PGlite } = await import(moduleName) as { PGlite: { create(): Promise<LocalDatabase> } };
   const database = await PGlite.create();
   try {
-    for (const name of ['001_receipt_issuance.sql', '002_owner_sessions.sql', '003_workspace_invites.sql']) {
+    for (const name of ['001_receipt_issuance.sql', '002_owner_sessions.sql', '003_workspace_invites.sql', '004_session_sender.sql']) {
       await database.exec(await readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
     }
     const workspaceId = await provisionReceiptOwner(database, 'local-vite-owner', { delivery: 1n, counter: 1n });
     const token = randomBytes(32).toString('base64url');
-    await database.query(`INSERT INTO owner_sessions (token_hash, challenge_hash, owner_id, expires_at)
-      VALUES ($1, $2, $3, 'infinity')`, [createHash('sha256').update(token).digest('hex'), randomBytes(32).toString('hex'), workspaceId]);
+    await database.query(`INSERT INTO owner_sessions (token_hash, challenge_hash, owner_id, expires_at, sender_name)
+      VALUES ($1, $2, $3, 'infinity', 'Sample Sender')`, [createHash('sha256').update(token).digest('hex'), randomBytes(32).toString('hex'), workspaceId]);
     return { database, token, secret: randomBytes(32).toString('base64url') };
   } catch (error) {
     await database.close();

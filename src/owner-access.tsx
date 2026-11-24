@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { receiptClient, ReceiptRequestError } from './receipt-client.ts';
+import type { AuthenticatedWorkspaceSession } from './workspace-access.ts';
 
 type GoogleButton = {
   initialize(config: { client_id: string; nonce: string; callback: (response: { credential: string }) => void }): void;
@@ -41,7 +42,7 @@ function invitationFromUrl() {
   return new URLSearchParams(window.location.hash.slice(1)).get('invite') ?? undefined;
 }
 
-function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (workspaceId: string) => void; expired: boolean; inviteToken?: string }) {
+function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (session: AuthenticatedWorkspaceSession) => void; expired: boolean; inviteToken?: string }) {
   const button = useRef<HTMLDivElement>(null);
   const submitted = useRef(false);
   const [state, setState] = useState<'loading' | 'ready' | 'signing' | 'failed'>('loading');
@@ -63,8 +64,8 @@ function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (workspaceId: 
         setState('signing');
         setMessage('');
         try {
-          const { workspaceId } = await receiptClient.signIn(credential, inviteToken);
-          if (active) onSuccess(workspaceId);
+          const session = await receiptClient.signIn(credential, inviteToken);
+          if (active) onSuccess(session);
         } catch (error) {
           if (!active) return;
           setState('failed');
@@ -102,7 +103,7 @@ function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (workspaceId: 
       <section className="login-panel" aria-labelledby="login-heading">
         <Brand />
         <h1 id="login-heading">Sign in</h1>
-        <p>{inviteToken === undefined ? 'Use your Google account to access ResiBilis.' : 'Sign in with the Google account that received the invitation.'}</p>
+        <p>{inviteToken === undefined ? 'Sign in with Google to open your private workspace.' : 'Sign in with the Google account that received the invitation.'}</p>
         {expired && <p className="info-note">Your session expired. Sign in to continue.</p>}
         <div className="google-button" ref={button} aria-hidden={state !== 'ready'} inert={state !== 'ready'} />
         {(state === 'loading' || state === 'signing') && <p className="muted" role="status">{state === 'signing' ? 'Signing in…' : 'Loading Google sign-in…'}</p>}
@@ -112,26 +113,26 @@ function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (workspaceId: 
   );
 }
 
-type SessionState = { status: 'checking' | 'ready' | 'locked' | 'expired' | 'failed'; workspaceId?: string };
+type SessionState = { status: 'checking' | 'ready' | 'locked' | 'expired' | 'failed'; workspaceId?: string; senderName?: string };
 type SessionChange = 'signed-in' | 'signed-out';
 const sessionChannel = 'resibilis-session-change';
 
-export type WorkspaceAccess = { workspaceId: string; active: boolean; locked: boolean; expire: () => void; signOut: () => Promise<void> };
+export type WorkspaceAccess = { workspaceId: string; senderName?: string; active: boolean; locked: boolean; expire: () => void; signOut: () => Promise<void> };
 
 export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) => ReactNode }) {
-  const [{ status, workspaceId }, setSession] = useState<SessionState>({ status: 'checking' });
+  const [{ status, workspaceId, senderName }, setSession] = useState<SessionState>({ status: 'checking' });
   const [inviteToken, setInviteToken] = useState(invitationFromUrl);
   const sessionRequest = useRef(0);
   const peers = useRef<BroadcastChannel>(null);
 
   const refreshSession = useCallback(async (clearWorkspace = false) => {
     const request = ++sessionRequest.current;
-    setSession((current) => ({ status: 'checking', workspaceId: clearWorkspace ? undefined : current.workspaceId }));
+    setSession((current) => clearWorkspace ? { status: 'checking' } : { ...current, status: 'checking' });
     try {
       const session = await receiptClient.session();
       if (request !== sessionRequest.current) return;
       if (invitationFromUrl() !== undefined) setSession((current) => ({ ...current, status: 'locked' }));
-      else if (session.authenticated) setSession({ status: 'ready', workspaceId: session.workspaceId });
+      else if (session.authenticated) setSession({ status: 'ready', workspaceId: session.workspaceId, senderName: session.senderName });
       else setSession((current) => ({ ...current, status: current.workspaceId ? 'expired' : 'locked' }));
     } catch {
       if (request === sessionRequest.current) setSession((current) => ({ ...current, status: 'failed' }));
@@ -152,7 +153,7 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
     function peerChanged(change: unknown) {
       if (change !== 'signed-in' && change !== 'signed-out') return;
       if (invitationFromUrl() === undefined) void refreshSession(change === 'signed-out');
-      else if (change === 'signed-out') setSession((current) => ({ ...current, workspaceId: undefined }));
+      else if (change === 'signed-out') setSession((current) => ({ status: current.status }));
     }
 
     const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(sessionChannel);
@@ -194,11 +195,11 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
     }
   }, []);
 
-  const onSuccess = useCallback((id: string) => {
+  const onSuccess = useCallback(({ workspaceId, senderName }: AuthenticatedWorkspaceSession) => {
     ++sessionRequest.current;
     if (invitationFromUrl() !== undefined) window.history.replaceState(null, '', window.location.pathname + window.location.search);
     setInviteToken(undefined);
-    setSession({ status: 'ready', workspaceId: id });
+    setSession({ status: 'ready', workspaceId, senderName });
     notifyPeers('signed-in');
   }, [notifyPeers]);
 
@@ -219,7 +220,7 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
   return (
     <>
       {workspaceId && <div key={workspaceId} hidden={status !== 'ready'}>{children({
-        workspaceId, active: status === 'ready', locked: status !== 'ready' && status !== 'checking',
+        workspaceId, senderName, active: status === 'ready', locked: status !== 'ready' && status !== 'checking',
         expire: () => setSession((current) => current.workspaceId === workspaceId && current.status === 'ready' ? { ...current, status: 'expired' } : current),
         signOut,
       })}</div>}

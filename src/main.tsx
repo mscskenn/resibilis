@@ -26,6 +26,7 @@ function Workspace({ access }: { access: WorkspaceAccess }) {
     };
     const workspace = mountWorkspace(element, {
       active: () => latest.current.active,
+      senderName: () => latest.current.senderName,
       expire: () => {
         if (!latest.current.locked) latest.current.expire();
         workspace.suspend();

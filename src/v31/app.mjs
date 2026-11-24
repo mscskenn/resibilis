@@ -47,7 +47,6 @@ export function mountWorkspace(root, services) {
     if (className) node.className=className;
     return node;
   }
-  const sender='Joel Moscosa';
   const recipients=[fungCompany,'CTG Garments'];
   const importableDetails=['to','receivedBy'];
   const numberMessage='Assigned when you generate the PDF.';
@@ -59,7 +58,7 @@ export function mountWorkspace(root, services) {
     const now=new Date();
     const month=String(now.getMonth()+1).padStart(2,'0');
     const day=String(now.getDate()).padStart(2,'0');
-    draft.details.from=sender;
+    draft.details.from=services.senderName()??'';
     draft.details.date=`${now.getFullYear()}-${month}-${day}`;
     return draft;
   }
@@ -140,8 +139,12 @@ export function mountWorkspace(root, services) {
         input.value=value;
         input.required=true;
       }
-      if (key==='from'||key==='receiptNo') input.readOnly=true;
+      if (key==='from') {
+        input.required=true;
+        input.maxLength=2048;
+      }
       if (key==='receiptNo') {
+        input.readOnly=true;
         input.placeholder='Automatic';
         caption.id='receipt-number-label';
         input.setAttribute('aria-labelledby',caption.id);
@@ -630,7 +633,7 @@ export function mountWorkspace(root, services) {
   }));
   function updateDetail(event) {
     const key=event.target.dataset.header;
-    if (!['to','date','receivedBy'].includes(key)) return;
+    if (!['to','from','date','receivedBy'].includes(key)) return;
     const previous=current().details[key];
     current().details[key]=event.target.value;
     if (previous !== event.target.value) updateAssignedField();

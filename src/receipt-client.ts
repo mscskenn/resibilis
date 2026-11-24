@@ -1,6 +1,6 @@
 import type { Draft, ReceiptHistoryFilters } from './receipts.ts';
 import type { ReceiptExport } from './server/issuance.ts';
-import { workspaceHeader, type WorkspaceSession } from './workspace-access.ts';
+import { workspaceHeader, type AuthenticatedWorkspaceSession, type WorkspaceSession } from './workspace-access.ts';
 
 export class ReceiptRequestError extends Error {
   readonly status: number;
@@ -27,7 +27,7 @@ function post(body: object, headers: Record<string, string> = {}): RequestInit {
 export const receiptClient = {
   async session(): Promise<WorkspaceSession> { return (await request('/api/session')).json(); },
   async challenge(): Promise<{ clientId: string; nonce: string }> { return (await request('/api/challenge', { method: 'POST' })).json(); },
-  async signIn(credential: string, inviteToken?: string): Promise<{ authenticated: true; workspaceId: string }> {
+  async signIn(credential: string, inviteToken?: string): Promise<AuthenticatedWorkspaceSession> {
     return (await request('/api/session', post({ credential, inviteToken }))).json();
   },
   async signOut(workspaceId: string) { await request('/api/session', { method: 'DELETE', headers: { [workspaceHeader]: workspaceId } }); },

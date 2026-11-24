@@ -6,7 +6,7 @@ import { workspaceHeader } from '../workspace-access.ts';
 import { workspaceForIdentity } from './workspace-invites.ts';
 
 export type OwnerConfig = { origin: string; clientId: string; secret: string };
-export type VerifyGoogle = (credential: string) => Promise<{ sub: string; nonce?: string; email?: string; emailVerified?: boolean }>;
+export type VerifyGoogle = (credential: string) => Promise<{ sub: string; nonce?: string; email?: string; emailVerified?: boolean; name?: string }>;
 
 const challengeSeconds = 5 * 60;
 const sessionSeconds = 8 * 60 * 60;
@@ -114,12 +114,12 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
     return `${name}=${value}; Path=/; HttpOnly${secure ? '; Secure' : ''}; SameSite=Lax; Max-Age=${age}`;
   }
 
-  async function ownerForRequest(request: Request) {
+  async function sessionForRequest(request: Request) {
     const token = cookieValue(request, sessionName);
     if (!tokenFormat.test(token)) return undefined;
-    const { rows: [owner] } = await database.query<{ id: string }>(`SELECT owner_id AS id FROM owner_sessions
+    const { rows: [session] } = await database.query<{ workspaceId: string; senderName: string | null }>(`SELECT owner_id AS "workspaceId", sender_name AS "senderName" FROM owner_sessions
       WHERE token_hash = $1 AND expires_at > clock_timestamp() AND revoked_at IS NULL`, [hash(token)]);
-    return owner?.id;
+    return session;
   }
 
   async function signIn(request: Request) {
@@ -129,22 +129,24 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
     if (!isObject(data) || typeof data.credential !== 'string' || !data.credential) throw new RequestError(400, 'Sign-in didn’t finish. Try again.');
     const identity = await verifyGoogle(data.credential).catch(() => undefined);
     if (!identity?.sub || identity.nonce !== nonce) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
+    const name = identity.name?.trim();
+    const senderName = name && name.length <= 2048 ? name : undefined;
     const token = randomToken();
     const workspaceId = await database.transaction(async (connection) => {
       const owner = await workspaceForIdentity(connection, identity, data.inviteToken);
       if (!owner) throw new RequestError(403, data.inviteToken === undefined
-        ? 'This account does not have access. Open your invitation link to join.'
+        ? 'Verify your Google account email before signing in.'
         : 'This invitation could not be used. Sign in with the invited Google email or ask for a new link.');
-      const { rows: [session] } = await connection.query(`INSERT INTO owner_sessions (token_hash, challenge_hash, owner_id, expires_at)
-        VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4))
-        ON CONFLICT (challenge_hash) DO NOTHING RETURNING owner_id`, [hash(token), hash(nonce), owner, sessionSeconds]);
+      const { rows: [session] } = await connection.query(`INSERT INTO owner_sessions (token_hash, challenge_hash, owner_id, expires_at, sender_name)
+        VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4), $5)
+        ON CONFLICT (challenge_hash) DO NOTHING RETURNING owner_id`, [hash(token), hash(nonce), owner, sessionSeconds, senderName ?? null]);
       if (!session) throw new RequestError(403, 'Sign-in didn’t finish. Try again.');
       return owner;
     });
     const headers = new Headers();
     headers.append('Set-Cookie', cookie(sessionName, token, sessionSeconds));
     headers.append('Set-Cookie', cookie(challengeName, '', 0));
-    return json({ authenticated: true, workspaceId }, 200, headers);
+    return json({ authenticated: true, workspaceId, senderName }, 200, headers);
   }
 
   async function route(request: Request) {
@@ -161,15 +163,18 @@ export function createReceiptApi(database: ReceiptDatabase, config: OwnerConfig,
     }
     if (path === '/api/session' && method === 'POST') return signIn(request);
     if (path === '/api/session' && method === 'DELETE') {
-      const owner = await ownerForRequest(request);
+      const owner = (await sessionForRequest(request))?.workspaceId;
       if (owner && request.headers.get(workspaceHeader) !== owner) throw new RequestError(401, 'Your workspace session changed. Sign in to continue.');
       const token = cookieValue(request, sessionName);
       if (owner) await database.query('UPDATE owner_sessions SET revoked_at = clock_timestamp() WHERE token_hash = $1 AND owner_id = $2 AND revoked_at IS NULL', [hash(token), owner]);
       return new Response(null, { status: 204, headers: { ...privateHeaders, 'Set-Cookie': cookie(sessionName, '', 0) } });
     }
 
-    const owner = await ownerForRequest(request);
-    if (path === '/api/session' && method === 'GET') return json(owner ? { authenticated: true, workspaceId: owner } : { authenticated: false });
+    const session = await sessionForRequest(request);
+    if (path === '/api/session' && method === 'GET') {
+      return json(session ? { authenticated: true, workspaceId: session.workspaceId, senderName: session.senderName ?? undefined } : { authenticated: false });
+    }
+    const owner = session?.workspaceId;
     if (!owner) throw new RequestError(401, 'Your session expired. Sign in to continue.');
     const expectedWorkspace = request.headers.get(workspaceHeader);
     if ((path === '/api/receipts' || expectedWorkspace !== null) && expectedWorkspace !== owner) {

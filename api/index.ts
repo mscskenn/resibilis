@@ -25,7 +25,7 @@ function configure() {
     const identity = ticket.getPayload();
     if (!identity?.sub) throw new Error('Missing Google subject.');
     const nonce = 'nonce' in identity && typeof identity.nonce === 'string' ? identity.nonce : undefined;
-    return { sub: identity.sub, nonce, email: identity.email, emailVerified: identity.email_verified === true };
+    return { sub: identity.sub, nonce, email: identity.email, emailVerified: identity.email_verified === true, name: identity.name };
   });
 }
 

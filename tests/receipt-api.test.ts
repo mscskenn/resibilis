@@ -8,10 +8,10 @@ import { createReceiptApi } from '../src/server/receipt-api.ts';
 import { provisionReceiptOwner } from '../src/server/issuance.ts';
 import { createWorkspaceInvite } from '../src/server/workspace-invites.ts';
 
-test('admits only invited or provisioned accounts and isolates their receipts and PDFs', async () => {
+test('admits verified Google accounts with private workspaces and honors existing invites', async () => {
   const db = await PGlite.create();
   try {
-    for (const migration of ['001_receipt_issuance.sql', '002_owner_sessions.sql', '003_workspace_invites.sql']) {
+    for (const migration of ['001_receipt_issuance.sql', '002_owner_sessions.sql', '003_workspace_invites.sql', '004_session_sender.sql']) {
       await db.exec(await readFile(new URL(`../migrations/${migration}`, import.meta.url), 'utf8'));
     }
     const firstWorkspace = await provisionReceiptOwner(db, 'test-owner', { delivery: 31n, counter: 1n });
@@ -20,7 +20,7 @@ test('admits only invited or provisioned accounts and isolates their receipts an
     const api = createReceiptApi(db, { origin, clientId: 'test-client', secret: 'integration-test-secret-with-at-least-32-characters' },
       async (credential) => ({ sub: credential === 'valid-owner' ? 'test-owner' : credential, nonce,
         email: ['invited', 'unverified', 'replay'].includes(credential) ? 'member@example.com' : 'wrong@example.com',
-        emailVerified: credential !== 'unverified' }));
+        emailVerified: credential !== 'unverified', name: credential === 'direct-account' ? ' Casey Example ' : undefined }));
     const send = (path: string, method = 'GET', body?: object, cookie?: string, requestOrigin = origin, workspaceId?: string) => api(new Request(`${origin}/api/${path}`, {
       method, headers: { Origin: requestOrigin, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}),
         ...(workspaceId ? { 'X-ResiBilis-Workspace': workspaceId } : {}) },
@@ -43,7 +43,7 @@ test('admits only invited or provisioned accounts and isolates their receipts an
     const challengeCookie = challenge.headers.get('Set-Cookie')!.split(';')[0];
     nonce = (await challenge.json()).nonce;
     assert.equal((await send('session', 'POST', { credential: 'valid-owner' })).status, 403);
-    assert.equal((await send('session', 'POST', { credential: 'other-owner' }, challengeCookie)).status, 403);
+    assert.equal((await send('session', 'POST', { credential: 'unverified' }, challengeCookie)).status, 403);
 
     const signIn = await send('session', 'POST', { credential: 'valid-owner' }, challengeCookie);
     assert.equal(signIn.status, 200);
@@ -66,13 +66,31 @@ test('admits only invited or provisioned accounts and isolates their receipts an
     assert.match(inline.headers.get('Cache-Control')!, /no-store/);
     assert.deepEqual(await inline.bytes(), await download.bytes());
 
+    const directChallenge = await send('challenge', 'POST');
+    nonce = (await directChallenge.json()).nonce;
+    const directChallengeCookie = directChallenge.headers.get('Set-Cookie')!.split(';')[0];
+    const directSignIn = await send('session', 'POST', { credential: 'direct-account' }, directChallengeCookie);
+    assert.equal(directSignIn.status, 200);
+    const directSession = await directSignIn.json();
+    assert.equal(directSession.senderName, 'Casey Example');
+    assert.notEqual(directSession.workspaceId, firstWorkspace);
+    const directCookie = directSignIn.headers.getSetCookie().find((value) => value.startsWith('__Host-resibilis_session='))!.split(';')[0];
+    assert.deepEqual(await (await send('session', 'GET', undefined, directCookie)).json(), directSession);
+    assert.deepEqual(await (await send('receipts', 'GET', undefined, directCookie, origin, directSession.workspaceId)).json(), []);
+    assert.equal((await send(`pdf/${item.id}`, 'GET', undefined, directCookie)).status, 404);
+    const series = await db.query('SELECT receipt_type, next_sequence::text FROM receipt_series WHERE owner_id = $1 ORDER BY receipt_type', [directSession.workspaceId]);
+    assert.deepEqual(series.rows, [{ receipt_type: 'counter', next_sequence: '1' }, { receipt_type: 'delivery', next_sequence: '1' }]);
+    const returningChallenge = await send('challenge', 'POST');
+    nonce = (await returningChallenge.json()).nonce;
+    const returningCookie = returningChallenge.headers.get('Set-Cookie')!.split(';')[0];
+    assert.deepEqual(await (await send('session', 'POST', { credential: 'direct-account' }, returningCookie)).json(), directSession);
+
     const { token: expiredToken } = await createWorkspaceInvite(db, 'member@example.com');
     await db.exec("UPDATE workspace_invites SET expires_at = clock_timestamp() - interval '1 second'");
     const { token } = await createWorkspaceInvite(db, ' Member@Example.com ');
     const inviteChallenge = await send('challenge', 'POST');
     const inviteCookie = inviteChallenge.headers.get('Set-Cookie')!.split(';')[0];
     nonce = (await inviteChallenge.json()).nonce;
-    assert.equal((await send('session', 'POST', { credential: 'invited' }, inviteCookie)).status, 403);
     assert.equal((await send('session', 'POST', { credential: 'invited', inviteToken: expiredToken }, inviteCookie)).status, 403);
     assert.equal((await send('session', 'POST', { credential: 'unverified', inviteToken: token }, inviteCookie)).status, 403);
     assert.equal((await send('session', 'POST', { credential: 'wrong-account', inviteToken: token }, inviteCookie)).status, 403);

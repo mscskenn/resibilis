@@ -51,8 +51,9 @@ test('the loopback Vite app issues receipts into its own empty workspace', async
   try {
     const session = await send(server, '/api/session');
     assert.match(session.headers.get('Content-Type') ?? '', /application\/json/);
-    const { authenticated, workspaceId } = await session.json();
+    const { authenticated, workspaceId, senderName } = await session.json();
     assert.equal(authenticated, true);
+    assert.equal(senderName, 'Sample Sender');
     const headers = { [workspaceHeader]: workspaceId };
     const endpoint = '/api/receipts';
     assert.deepEqual(await (await send(server, endpoint, { headers })).json(), []);

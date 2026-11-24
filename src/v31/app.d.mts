@@ -4,6 +4,7 @@ import type { prepareWorkspaceDraft, WorkspaceDraft } from './draft.ts';
 
 export type WorkspaceServices = {
   active: () => boolean;
+  senderName: () => string | undefined;
   expire: () => void;
   signOut?: () => Promise<void>;
   prepare: (type: ReceiptType, draft: WorkspaceDraft, id: (row: object) => string) => ReturnType<typeof prepareWorkspaceDraft>;

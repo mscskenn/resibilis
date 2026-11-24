@@ -23,7 +23,11 @@ export async function createWorkspaceInvite(database: ReceiptConnection, recipie
 
 export async function workspaceForIdentity(connection: ReceiptConnection, identity: { sub: string; email?: string; emailVerified?: boolean }, inviteToken?: unknown) {
   const { rows: [workspace] } = await connection.query<{ id: string }>('SELECT id FROM receipt_owners WHERE google_subject = $1', [identity.sub]);
-  if (inviteToken === undefined) return workspace?.id;
+  if (inviteToken === undefined) {
+    if (workspace) return workspace.id;
+    if (!identity.email || identity.emailVerified !== true) return undefined;
+    return initializeReceiptOwner(connection, identity.sub, { delivery: 1n, counter: 1n });
+  }
   if (typeof inviteToken !== 'string' || !inviteTokenFormat.test(inviteToken)) return inviteDenied('token-format');
   if (!identity.email) return inviteDenied('google-email-missing');
   if (!identity.emailVerified) return inviteDenied('google-email-unverified');
