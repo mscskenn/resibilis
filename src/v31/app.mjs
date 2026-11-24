@@ -25,6 +25,7 @@ export function mountWorkspace(root, services) {
     plus:'<path d="M12 5v14M5 12h14"/>',
     check:'<path d="m5 12 4 4L19 6"/>',
     history:'<path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6m3-5v5l3 2"/>',
+    filter:'<path d="M4 7h16M7 12h10m-7 5h4"/>',
     external:'<path d="M14 4h6v6m0-6-9 9m7 0v7H4V6h7"/>',
     download:'<path d="M12 3v13m-4-4 4 4 4-4M4 17v4h16v-4"/>',
     preview:'<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>',
@@ -1067,14 +1068,38 @@ export function mountWorkspace(root, services) {
   for (const button of root.querySelectorAll('.modal .close')) button.addEventListener('click',()=>button.closest('dialog').close());
 
   const historyDialog = q('history-dialog');
+  const historyFilters = q('history-filters');
+  const historyFilterToggle = q('history-filter-toggle');
   const historyDate = q('history-date');
   const historyType = q('history-type');
-  const clearHistoryFilters = q('history-clear');
+  const allHistoryTypes = historyType.querySelector('input[value=""]');
+  const historyDateChip = q('history-date-chip');
+  const historyTypeChip = q('history-type-chip');
   const historyTime = new Intl.DateTimeFormat('en-PH', {dateStyle:'medium', timeStyle:'short'});
   let historyPage = null;
   let historyLoad;
   let historyActions;
   let historyTrigger;
+  function showHistoryFilters(open) {
+    historyFilters.hidden = !open;
+    historyFilterToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function updateHistoryFilterChips(date, typeOption) {
+    const receiptType = typeOption.value;
+    const dateLabel = date && historyDate.validity.valid ? displayDate(date) : date;
+    const typeLabel = typeOption.labels[0].textContent.trim();
+    q('history-date-value').textContent = dateLabel;
+    q('history-type-value').textContent = typeLabel;
+    historyDateChip.setAttribute('aria-label', `Remove receipt date ${dateLabel}`);
+    historyTypeChip.setAttribute('aria-label', `Remove receipt type ${typeLabel}`);
+    historyDateChip.hidden = !date;
+    historyTypeChip.hidden = !receiptType;
+    q('history-clear').hidden = !(date && receiptType);
+    q('history-applied').hidden = !(date || receiptType);
+    historyFilterToggle.toggleAttribute('data-filtered', Boolean(date || receiptType));
+  }
+
   function historyEntry(entry) {
     const item = element('li', undefined, 'history-entry');
     const summary = element('div', undefined, 'history-entry-summary');
@@ -1124,9 +1149,10 @@ export function mountWorkspace(root, services) {
     const statusNode = q('history-status');
     const list = q('history-list');
     const more = q('history-more');
-    const filters = {date: historyDate.value, type: historyType.value};
+    const typeOption = historyType.querySelector('input:checked');
+    const filters = {date: historyDate.value, type: typeOption.value};
     const filtered = Boolean(filters.date || filters.type);
-    clearHistoryFilters.disabled = !filtered;
+    updateHistoryFilterChips(filters.date, typeOption);
     q('history-empty').hidden = true;
     statusNode.textContent = 'Loading receipt history…';
     more.hidden = true;
@@ -1137,7 +1163,7 @@ export function mountWorkspace(root, services) {
       historyPage = next;
       statusNode.textContent = '';
       q('history-empty-title').textContent = filtered ? 'No matching receipts' : 'No receipts yet';
-      q('history-empty-message').textContent = filtered ? 'Choose another date or receipt type, or clear the filters.' : 'Your generated PDFs will appear here.';
+      q('history-empty-message').textContent = filtered ? 'Change or remove a filter to see more receipts.' : 'Your generated PDFs will appear here.';
       q('history-empty').hidden = Boolean(list.childElementCount);
       more.textContent = 'Show older PDFs';
       more.hidden = !next;
@@ -1154,20 +1180,24 @@ export function mountWorkspace(root, services) {
     q('history-list').replaceChildren();
     void loadHistory();
   }
+  historyFilterToggle.addEventListener('click', () => showHistoryFilters(historyFilters.hidden));
   historyDate.addEventListener('change', refreshHistory);
   historyType.addEventListener('change', refreshHistory);
-  clearHistoryFilters.addEventListener('click', () => {
-    historyDate.value = '';
-    historyType.value = '';
-    historyDate.focus({preventScroll:true});
-    refreshHistory();
-  });
+  for (const button of [historyDateChip, historyTypeChip, q('history-clear')]) {
+    button.addEventListener('click', () => {
+      if (button !== historyTypeChip) historyDate.value = '';
+      if (button !== historyDateChip) allHistoryTypes.checked = true;
+      historyFilterToggle.focus({preventScroll:true});
+      refreshHistory();
+    });
+  }
   q('history-more').addEventListener('click', loadHistory);
   for (const button of root.querySelectorAll('[data-open-history]')) {
     button.addEventListener('click', () => {
       historyTrigger = button;
       historyDate.value = '';
-      historyType.value = '';
+      allHistoryTypes.checked = true;
+      showHistoryFilters(false);
       historyActions = new AbortController();
       historyDialog.showModal();
       refreshHistory();
