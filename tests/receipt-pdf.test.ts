@@ -93,6 +93,33 @@ test('Counter prints added size lines and their total in the first numbered slot
   assert.ok(positions('430.75')[0] < thirdY);
 });
 
+test('Counter clears only the shared cells between populated sizes in each receipt slot', async () => {
+  const draft = sampleCounter(2);
+  const addedSize = { id: 'second', size: 'M', quantity: '3', price: '2.50', amount: '' };
+  draft.items[0].sizes = [
+    addedSize,
+    { ...addedSize, id: 'blank', size: ' ', quantity: '', price: '' },
+    { ...addedSize, id: 'third', size: 'S' },
+  ];
+  draft.items[1].sizes = [{ ...addedSize, id: 'lower-second' }];
+
+  const numbers = ['C001', 'C002'];
+  const prepared = await prepareReceiptPdf(draft);
+  const commands = await firstPageCommands(await prepared.render(numbers));
+  const coveredDividers = (stream: string) => [...stream.matchAll(
+    /1 1 1 RG\n[\d.]+ w\n\[\] 0 d\n(?:[\d.]+ [\d.]+ m\n)?([\d.]+) ([\d.]+) m\n([\d.]+) ([\d.]+) l\nS/g,
+  )].map(([, left, yStart, right, yEnd]) => {
+    assert.equal(yStart, yEnd);
+    return [Number(left), Number(right), Number(Number(yStart).toFixed(3))];
+  });
+  const sharedCells = [[32.375, 163.675], [214.325, 271.675], [272.325, 332.675]];
+  assert.deepEqual(coveredDividers(commands), [671.39, 648.89, 263.445]
+    .flatMap((divider) => sharedCells.map(([left, right]) => [left, right, divider])));
+
+  const singleSizes = await prepareReceiptPdf(sampleCounter(2));
+  assert.deepEqual(coveredDividers(await firstPageCommands(await singleSizes.render(numbers))), []);
+});
+
 test('an added Counter size fills the first line when the original size fields are blank', async () => {
   const draft = sampleCounter(1);
   const original = await prepareReceiptPdf(draft);

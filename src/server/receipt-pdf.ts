@@ -20,6 +20,7 @@ type Box = readonly [left: number, top: number, right: number, bottom: number];
 type PrintValue = readonly [field: string, label: string, value: string];
 type Alignment = 'left' | 'center' | 'right';
 type Text = { value: string; x: number; baseline: number; size: number };
+type ReceiptContent = { text: Text[]; sharedDividerCount: number };
 
 // The coordinates are measured from the upper-left corner of the v31 A4 template.
 const layouts = {
@@ -40,6 +41,9 @@ const layouts = {
     boundaries: [32, 164, 214, 272, 333, 401, 465, 563.28],
     rowTop: 148,
     rowHeight: 22.5,
+    sharedColumns: [0, 2, 3],
+    tableBorderWidth: 0.75,
+    columnRuleWidth: 0.65,
     signature: [408.28, 371.94, 553.28],
     total: [465, 313.5, 563.28, 338.5],
     number: [477.36, 44, 563.28],
@@ -163,7 +167,7 @@ function sharedDetails(layout: ReceiptLayout, type: ReceiptType, details: Detail
   layout.header(['received-by', 'Received By', details.receivedBy], positions.signature, 'center');
 }
 
-function layoutReceipts(draft: Draft, review: ReturnType<typeof reviewDraft>, font: PDFFont): Text[][] {
+function layoutReceipts(draft: Draft, review: ReturnType<typeof reviewDraft>, font: PDFFont): ReceiptContent[] {
   const characters = new Set(font.getCharacterSet());
   if (review.type === 'delivery') {
     const positions = layouts.delivery;
@@ -192,7 +196,7 @@ function layoutReceipts(draft: Draft, review: ReturnType<typeof reviewDraft>, fo
       const quantities = sizes.map(({ quantity }) => quantity.trim()).filter(Boolean);
       const total = quantities.length > 1 ? formatQuantity(quantityTotal) : quantities[0] ?? '';
       layout.total([stockField, 'Total quantity', total], positions.total);
-      return layout.text;
+      return { text: layout.text, sharedDividerCount: 0 };
     });
   }
 
@@ -216,7 +220,7 @@ function layoutReceipts(draft: Draft, review: ReturnType<typeof reviewDraft>, fo
       ]);
     });
     layout.total([`${lines[0].fieldPrefix}-amount`, 'Total amount', total], layouts.counter.total);
-    return layout.text;
+    return { text: layout.text, sharedDividerCount: lines.length - 1 };
   });
 }
 
@@ -240,7 +244,7 @@ export async function prepareReceiptPdf(draft: Draft): Promise<PreparedReceiptPd
   };
 }
 
-async function renderReceiptPdf(type: ReceiptType, template: Uint8Array, fontBytes: Uint8Array, receipts: Text[][], numbers: readonly string[]) {
+async function renderReceiptPdf(type: ReceiptType, template: Uint8Array, fontBytes: Uint8Array, receipts: ReceiptContent[], numbers: readonly string[]) {
   const series = type === 'delivery' ? 'D' : 'C';
   const pattern = new RegExp(`^${series}(?:0[0-9]{2}|[1-9][0-9]{2,})$`);
   const assigned = [...numbers];
@@ -261,15 +265,31 @@ async function renderReceiptPdf(type: ReceiptType, template: Uint8Array, fontByt
   const { width, height } = source.getSize();
   const background = await pdf.embedPage(source);
   const ink = rgb(0.10, 0.17, 0.22);
+  const paper = rgb(1, 1, 1);
+  const { boundaries, rowTop, rowHeight, sharedColumns, tableBorderWidth, columnRuleWidth } = layouts.counter;
 
   for (let index = 0; index < receipts.length; index += receiptsPerSheet) {
     const page = pdf.addPage([width, height]);
     page.drawPage(background, { x: 0, y: 0 });
     for (const [slot, receipt] of receipts.slice(index, index + receiptsPerSheet).entries()) {
+      const slotOffset = slot * secondSlot;
+      for (let divider = 1; divider <= receipt.sharedDividerCount; divider += 1) {
+        const y = height - (rowTop + rowHeight * divider) - slotOffset;
+        for (const column of sharedColumns) {
+          // Cover the horizontal rule between the inside edges of the vertical rules.
+          const leftRuleWidth = column === 0 ? tableBorderWidth : columnRuleWidth;
+          page.drawLine({
+            start: { x: boundaries[column] + leftRuleWidth / 2, y },
+            end: { x: boundaries[column + 1] - columnRuleWidth / 2, y },
+            thickness: 1.5,
+            color: paper,
+          });
+        }
+      }
       const number = new ReceiptLayout(font, characters);
       number.header(['receipt-number', 'Receipt number', assigned[index + slot]], layouts[type].number);
-      for (const { value, x, baseline, size } of [...number.text, ...receipt]) {
-        page.drawText(value, { x, y: height - baseline - slot * secondSlot, size, font, color: ink });
+      for (const { value, x, baseline, size } of [...number.text, ...receipt.text]) {
+        page.drawText(value, { x, y: height - baseline - slotOffset, size, font, color: ink });
       }
     }
   }
