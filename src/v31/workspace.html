@@ -124,7 +124,10 @@
     <footer class="modal-foot"><button class="button secondary close">Cancel</button><button class="button primary" id="confirm-import">Add to receipt</button></footer>
   </dialog>
   <dialog id="pdf-dialog" class="modal pdf-modal" aria-labelledby="pdf-title">
-    <header class="modal-head"><div><h2 id="pdf-title">Receipt preview</h2><p id="pdf-status" role="status"></p></div><button class="button secondary close" aria-label="Close preview">Done</button></header>
+    <header class="modal-head">
+      <div><h2 id="pdf-title">Receipt preview</h2><p id="pdf-status" role="status"></p></div>
+      <button class="icon-button close" type="button" aria-label="Close preview" title="Close preview"><span data-icon="close"></span></button>
+    </header>
     <div class="pdf-pages" id="pdf-pages"></div>
     <footer class="modal-foot">
       <button class="button secondary" type="button" id="retry-history" hidden>Retry saving</button>
@@ -139,7 +142,7 @@
       <div class="history-title"><span class="history-mark" data-icon="history"></span><h2 id="history-title">Receipt history</h2></div>
       <div class="history-header-actions">
         <button type="button" class="button text-button history-filter-toggle" id="history-filter-toggle" aria-expanded="false" aria-controls="history-filters"><span data-icon="filter"></span>Filter</button>
-        <button class="button secondary close" type="button" aria-label="Close history" autofocus>Done</button>
+        <button class="icon-button close" type="button" aria-label="Close history" title="Close history" autofocus><span data-icon="close"></span></button>
       </div>
     </header>
     <div class="history-filters" id="history-filters" role="group" aria-label="Filter receipts" hidden>
@@ -164,7 +167,6 @@
         <div class="history-mark" data-icon="receipt"></div>
         <h3 id="history-empty-title">No receipts yet</h3>
         <p id="history-empty-message">Your generated PDFs will appear here.</p>
-        <button class="button secondary close" type="button">Back to receipt</button>
       </div>
       <ul class="history-list" id="history-list"></ul>
       <button class="button secondary" type="button" id="history-more" hidden>Show older PDFs</button>

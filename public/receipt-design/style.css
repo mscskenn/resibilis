@@ -322,7 +322,7 @@ input:not([type=file]):focus, select:focus { border-color: var(--focus); }
 .history-empty { text-align: center; padding: 32px 14px; border: 1px dashed var(--field-line); border-radius: 15px; background: var(--page); }
 .history-empty .history-mark { margin: 0 auto 12px; width: 48px; height: 48px; }
 .history-empty h3 { margin-bottom: 5px; }
-.history-empty p { margin-bottom: 15px; }
+.history-empty p { margin-bottom: 0; }
 #history-status:empty { display: none; }
 #history-more { margin-top: 12px; }
 
