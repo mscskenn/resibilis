@@ -71,27 +71,35 @@ function snapshotDraft(draft: Draft) {
   if (invalid) throw new PdfLayoutError(invalid[0], invalid[1]);
   const { company, from, date, receivedBy } = draft.details;
   const details = { company, from, date, receivedBy };
-  const units = review.type === 'delivery'
-    ? review.units.map(({ stock, sizes, quantityTotal }) => ({
+  if (review.type === 'delivery') {
+    return {
+      type: review.type,
+      units: review.units.map(({ stock, sizes, quantityTotal }) => ({
         details, stock: stock.stock, c: stock.c, dr: stock.dr,
         sizes: sizes.map(({ size, quantity, unfinished, sacks }) => ({ size, quantity, unfinished, sacks })),
         quantityTotal: sizes.some(({ quantity }) => quantity.trim()) ? formatQuantity(quantityTotal) : '',
-      }))
-    : review.units.map(({ item, accepted, calculated }) => ({
+      })),
+    };
+  }
+  return {
+    type: review.type,
+    units: review.units.map(({ item, accepted, calculated }) => ({
         details, description: item.description, size: item.size, c: item.c, dr: item.dr,
-        quantity: item.quantity, price: normalizeMoney(item.price), amount: accepted === undefined ? '' : formatMoney(accepted),
+        quantity: item.quantity, price: item.price, amount: accepted === undefined ? '' : item.amount.trim() || formatMoney(accepted),
         calculatedAmount: calculated === undefined ? '' : formatMoney(calculated),
-      }));
-  return { type: review.type, units };
+    })),
+  };
 }
 
-async function existingExport(connection: ReceiptConnection, ownerId: string, issueKey: string, expectedInput: string) {
+async function existingExport(connection: ReceiptConnection, ownerId: string, issueKey: string, expectedInput: string, legacyInput: string) {
   const { rows: [existing] } = await connection.query<StoredExport>(`SELECT ${exportColumns}, e.input_checksum AS "inputChecksum"
     FROM receipt_exports e JOIN issued_receipts r ON r.export_id = e.id
     WHERE e.owner_id = $1 AND e.issue_key = $2 GROUP BY e.id`, [ownerId, issueKey]);
   if (!existing) return undefined;
   const { inputChecksum, ...result } = existing;
-  if (inputChecksum !== expectedInput) throw new IssuanceError('idempotency-conflict', 'This issuance key was used for a different draft.');
+  if (inputChecksum !== (result.templateVersion === 'a4-v1' ? legacyInput : expectedInput)) {
+    throw new IssuanceError('idempotency-conflict', 'This issuance key was used for a different draft.');
+  }
   return result;
 }
 
@@ -100,14 +108,19 @@ export async function issueReceiptBatch(database: ReceiptDatabase, ownerId: stri
   const stableDraft = structuredClone(draft);
   const snapshot = snapshotDraft(stableDraft);
   const inputChecksum = checksum(JSON.stringify(snapshot));
-  const existing = await existingExport(database, ownerId, issueKey, inputChecksum);
+  // Before v31, the renderer printed normalized Counter money rather than entered formatting.
+  const legacyChecksum = snapshot.type === 'counter' ? checksum(JSON.stringify({
+    type: snapshot.type,
+    units: snapshot.units.map((unit) => ({ ...unit, price: normalizeMoney(unit.price), amount: normalizeMoney(unit.amount) })),
+  })) : inputChecksum;
+  const existing = await existingExport(database, ownerId, issueKey, inputChecksum, legacyChecksum);
   if (existing) return existing;
   const prepared = await prepareReceiptPdf(stableDraft);
   return database.transaction(async (connection) => {
     // Acquire the owner lock first because an issuance key might be retried against either series.
     const owner = await connection.query('SELECT id FROM receipt_owners WHERE id = $1 FOR UPDATE', [ownerId]);
     if (!owner.rows.length) throw new IssuanceError('forbidden-owner', 'This account does not have access.');
-    const retry = await existingExport(connection, ownerId, issueKey, inputChecksum);
+    const retry = await existingExport(connection, ownerId, issueKey, inputChecksum, legacyChecksum);
     if (retry) return retry;
 
     const type = stableDraft.type;

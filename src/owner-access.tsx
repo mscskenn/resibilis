@@ -32,7 +32,9 @@ function loadGoogle() {
 }
 
 export function Brand() {
-  return <span className="brand-text"><span className="brand-icon" aria-hidden="true"><i /></span>ResiBilis</span>;
+  return <span className="brand"><span className="brand-mark" aria-hidden="true">
+    <svg className="icon" viewBox="0 0 24 24"><path d="M6 3h9l3 3v15H6zM14 3v4h4M9 11h6m-6 4h6m-6 3h4" /></svg>
+  </span>ResiBilis</span>;
 }
 
 function invitationFromUrl() {
@@ -47,6 +49,7 @@ function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (workspaceId: 
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
+    let resize: ResizeObserver | undefined;
     const target = button.current!;
     setState('loading');
     submitted.current = false;
@@ -68,25 +71,42 @@ function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (workspaceId: 
           setMessage(error instanceof Error ? error.message : 'Sign-in didn’t finish. Try again.');
         }
       } });
-      google.renderButton(target, { theme: 'outline', size: 'large', text: 'signin_with', width: Math.max(200, Math.min(400, target.clientWidth)) });
+      let previousWidth = 0;
+      const renderButton = () => {
+        if (!active || submitted.current) return;
+        const width = Math.max(200, Math.min(400, target.clientWidth));
+        if (width === previousWidth) return;
+        previousWidth = width;
+        target.replaceChildren();
+        google.renderButton(target, { theme: 'outline', size: 'large', text: 'signin_with', width });
+      };
+      renderButton();
+      resize = new ResizeObserver(renderButton);
+      resize.observe(target);
       setState('ready');
     }).catch(() => {
       if (active) { setState('failed'); setMessage('Sign-in didn’t finish. Try again.'); }
     });
-    return () => { active = false; };
+    return () => { active = false; resize?.disconnect(); };
   }, [attempt, inviteToken, onSuccess]);
 
   return (
     <main className="login-layout">
-      <div className="login-art" aria-hidden="true"><span className="login-receipt"><i /><i /><i /></span></div>
-      <section className="surface login-panel" aria-labelledby="login-heading">
+      <div className="login-art" aria-hidden="true">
+        <div className="login-illustration"><span className="login-receipt">
+          <svg className="icon" viewBox="0 0 24 24"><path d="M6 3h9l3 3v15H6zM14 3v4h4M9 11h6m-6 4h6m-6 3h4" /></svg>
+          <strong>Delivery receipt</strong><small>D001</small><i /><i /><i />
+        </span></div>
+        <div className="login-art-copy"><strong>Your receipts, organized.</strong><p>Create Delivery and Counter receipts and find saved PDFs in History.</p></div>
+      </div>
+      <section className="login-panel" aria-labelledby="login-heading">
         <Brand />
         <h1 id="login-heading">Sign in</h1>
         <p>{inviteToken === undefined ? 'Use your Google account to access ResiBilis.' : 'Sign in with the Google account that received the invitation.'}</p>
         {expired && <p className="info-note">Your session expired. Sign in to continue.</p>}
         <div className="google-button" ref={button} aria-hidden={state !== 'ready'} inert={state !== 'ready'} />
         {(state === 'loading' || state === 'signing') && <p className="muted" role="status">{state === 'signing' ? 'Signing in…' : 'Loading Google sign-in…'}</p>}
-        {state === 'failed' && <><p className="field-error" role="alert">{message}</p><button type="button" className="button" onClick={() => { setMessage(''); setAttempt((value) => value + 1); }}>Try again</button></>}
+        {state === 'failed' && <><p className="field-error" role="alert">{message}</p><button type="button" className="button secondary" onClick={() => { setMessage(''); setAttempt((value) => value + 1); }}>Try again</button></>}
       </section>
     </main>
   );
@@ -96,7 +116,9 @@ type SessionState = { status: 'checking' | 'ready' | 'locked' | 'expired' | 'fai
 type SessionChange = 'signed-in' | 'signed-out';
 const sessionChannel = 'resibilis-session-change';
 
-export function OwnerAccess({ children }: { children: (access: { workspaceId: string; active: boolean; expire: () => void; signOut: () => Promise<void> }) => ReactNode }) {
+export type WorkspaceAccess = { workspaceId: string; active: boolean; locked: boolean; expire: () => void; signOut: () => Promise<void> };
+
+export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) => ReactNode }) {
   const [{ status, workspaceId }, setSession] = useState<SessionState>({ status: 'checking' });
   const [inviteToken, setInviteToken] = useState(invitationFromUrl);
   const sessionRequest = useRef(0);
@@ -197,14 +219,14 @@ export function OwnerAccess({ children }: { children: (access: { workspaceId: st
   return (
     <>
       {workspaceId && <div key={workspaceId} hidden={status !== 'ready'}>{children({
-        workspaceId, active: status === 'ready',
+        workspaceId, active: status === 'ready', locked: status !== 'ready' && status !== 'checking',
         expire: () => setSession((current) => current.workspaceId === workspaceId && current.status === 'ready' ? { ...current, status: 'expired' } : current),
         signOut,
       })}</div>}
       {(status === 'locked' || status === 'expired') && <SignIn expired={status === 'expired'} inviteToken={inviteToken} onSuccess={onSuccess} />}
-      {status === 'checking' && <main className="layout workspace"><Brand /><p role="status">Checking sign-in…</p></main>}
-      {status === 'failed' && <main className="layout workspace"><Brand /><p role="alert">ResiBilis sign-in is unavailable.</p>
-        <button className="button" type="button" onClick={() => { void refreshSession(); }}>Try again</button></main>}
+      {status === 'checking' && <main className="wrap access-state"><Brand /><p role="status">Checking sign-in…</p></main>}
+      {status === 'failed' && <main className="wrap access-state"><Brand /><p role="alert">ResiBilis sign-in is unavailable.</p>
+        <button className="button secondary" type="button" onClick={() => { void refreshSession(); }}>Try again</button></main>}
     </>
   );
 }

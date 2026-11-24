@@ -37,6 +37,11 @@ export const receiptClient = {
   async history(workspaceId: string): Promise<ReceiptExport[]> {
     return (await request('/api/receipts', { headers: { [workspaceHeader]: workspaceId } })).json();
   },
+  async historyPage(workspaceId: string, after: string | null, signal: AbortSignal): Promise<{ entries: ReceiptExport[]; next: string | null }> {
+    const query = new URLSearchParams({ page: '1' });
+    if (after) query.set('after', after);
+    return (await request(`/api/receipts?${query}`, { signal, headers: { [workspaceHeader]: workspaceId } })).json();
+  },
   async pdf(id: string, signal: AbortSignal, workspaceId: string) {
     return (await request(pdfUrl(id), { signal, headers: { [workspaceHeader]: workspaceId } })).blob();
   },

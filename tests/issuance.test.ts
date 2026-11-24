@@ -78,6 +78,17 @@ test('receipt writes and counters roll back together when a save fails', async (
   assert.deepEqual((await issueReceiptBatch(database, owner, counter(), key)).receiptNumbers, ['C009', 'C010']);
 });
 
+test('an issuance key detects changes to printed Counter formatting', async () => {
+  const owner = await provisionReceiptOwner(database, 'test-owner-formatting', { delivery: 1n, counter: 1n });
+  const draft = counter();
+  const key = randomUUID();
+  Object.assign(draft.items[0], { price: '4', amount: '8' });
+  await issueReceiptBatch(database, owner, draft, key);
+  Object.assign(draft.items[0], { price: '4.00', amount: '8.00' });
+  await assert.rejects(issueReceiptBatch(database, owner, draft, key), /different draft/);
+  assert.equal((await listReceiptHistory(database, owner)).length, 1);
+});
+
 test('History and direct PDF retrieval are owner-scoped and checksums detect changed bytes', async () => {
   const primary = await provisionReceiptOwner(database, 'test-owner-d', { delivery: 1n, counter: 1n });
   const secondary = await provisionReceiptOwner(database, 'test-owner-e', { delivery: 1n, counter: 1n });

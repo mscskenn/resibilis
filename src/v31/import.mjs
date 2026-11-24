@@ -1,18 +1,19 @@
 import { clean, columnHeaders, keyName, labels, findColumn, findType, mappedRows, parseDelimited, readDetails, types } from './core.mjs';
 import { layouts, openPDF, secondReceiptOffset } from './pdf.mjs';
 
-const XML = new DOMParser();
+const zipModule = '/receipt-design/vendor/jszip.min.js';
+const wordModule = '/receipt-design/vendor/legacy-word.mjs';
 const direct = (node,name) => [...(node?.children||[])].filter(child=>child.localName===name);
 const descendants = (node,name) => [...(node?.getElementsByTagNameNS('*',name)||[])];
 const attr = (node,name) => [...(node?.attributes||[])].find(a=>a.localName===name)?.value;
 const textAt = (node,name) => descendants(node,name)[0]?.textContent ?? '';
 function parseXML(text) {
-  const doc=XML.parseFromString(text,'application/xml');
+  const doc=new DOMParser().parseFromString(text,'application/xml');
   if (descendants(doc,'parsererror').length) throw new Error('A document component could not be read.');
   return doc;
 }
 async function zipFile(data) {
-  await import('./vendor/jszip.min.js');
+  await import(/* @vite-ignore */ zipModule);
   return globalThis.JSZip.loadAsync(data);
 }
 async function xmlAt(zip,path) {
@@ -270,7 +271,7 @@ async function readLegacyWord(data) {
     if (rows.length) return mappedRows(rows,readDetails([...doc.querySelectorAll('p,h1,h2')].map(p=>p.textContent)));
     return parsePlain(doc.textContent);
   }
-  const {wordBody}=await import('./vendor/legacy-word.mjs');
+  const {wordBody}=await import(/* @vite-ignore */ wordModule);
   return parsePlain(await wordBody(data));
 }
 

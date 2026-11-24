@@ -1,3 +1,5 @@
+import { counterAmounts, formatMoney } from '../receipts.ts';
+
 export const receiptsPerSheet = 2;
 export const deliverySizeLimit = 7;
 export const deliveryHeaderFields = ['stock','cut','dr'];
@@ -92,22 +94,13 @@ export function quantityTotal(rows) {
   const sum=quantities.reduce((total,{units,places})=>total+units*powerOfTen(scale-places),0n);
   return formatDecimal(roundDecimal(sum,scale,12),12).replace(/\.?0+$/,'');
 }
-function numericText(value) {
-  const numeric=clean(value).replace(/^[₱$]\s*/,'');
-  if (!/^-?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/.test(numeric)) return null;
-  const digits=numeric.replaceAll(',','');
-  return Number.isFinite(Number(digits)) ? digits : null;
-}
-export function numberValue(value) {
-  const numeric=numericText(value);
-  return numeric===null ? null : Number(numeric);
-}
 function decimalValue(value) {
-  const text=numericText(value);
-  if (text===null) return null;
-  const [whole,fraction='']=text.split('.');
-  const digits=fraction.replace(/0+$/,'');
-  return {units:BigInt(whole+digits||'0'),places:digits.length};
+  const text = clean(value).replace(/^[₱$]\s*/, '');
+  const parts = /^(-?)(?:(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d*))?|\.(\d+))$/.exec(text);
+  if (!parts) return null;
+  const whole = parts[2]?.replaceAll(',', '') ?? '0';
+  const fraction = (parts[3] ?? parts[4] ?? '').replace(/0+$/, '');
+  return { units: BigInt(parts[1] + whole + fraction), places: fraction.length };
 }
 const powerOfTen = places => 10n ** BigInt(places);
 function roundDecimal(units,places,targetPlaces) {
@@ -139,11 +132,14 @@ export function totalFor(rows) {
   },0n);
   return formatDecimal(cents,2);
 }
-const groupedAmount = new Intl.NumberFormat('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
 const groupedWhole = new Intl.NumberFormat('en-PH');
 export function money(value) {
-  const match=typeof value==='string' && /^(-?)(\d+)\.(\d{2})$/.exec(value);
-  return match ? `${match[1]}${groupedWhole.format(BigInt(match[2]))}.${match[3]}` : groupedAmount.format(value);
+  const amount = decimalValue(value);
+  if (!amount) return '';
+  const cents = roundDecimal(amount.units, amount.places, 2);
+  const absolute = cents < 0n ? -cents : cents;
+  const fraction = (absolute % 100n).toString().padStart(2, '0');
+  return `${cents < 0n ? '-' : ''}${groupedWhole.format(absolute / 100n)}.${fraction}`;
 }
 export function parseDelimited(text, separator) {
   text = text.replace(/^\uFEFF/, '');
@@ -249,5 +245,3 @@ export function makeCSV(type, details, rows) {
   }));
   return '\uFEFF' + [headings,...data].map(row => row.map(esc).join(',')).join('\r\n');
 }
-import { counterAmounts, formatMoney } from '../receipts.ts';
-
