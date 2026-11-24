@@ -12,7 +12,7 @@
       </div>
       <div class="intro-actions" role="group" aria-label="Receipt tools">
         <button type="button" class="button secondary" id="import-file"><span data-icon="upload"></span>Import file</button>
-        <button type="button" class="button secondary" id="open-history" aria-haspopup="dialog" aria-controls="history-dialog"><span data-icon="history"></span>History</button>
+        <button type="button" class="button secondary" data-open-history aria-haspopup="dialog" aria-controls="history-dialog"><span data-icon="history"></span>History</button>
       </div>
       <input id="file-input" type="file" accept=".csv,.tsv,.txt,.xlsx,.pdf,.doc,.docx" hidden>
     </div>
@@ -43,10 +43,7 @@
         <button class="type-button" data-type="counter" aria-pressed="false" aria-label="Counter Receipt"><span class="type-icon" data-icon="receipt"></span><span class="type-label"><strong>Counter</strong><small>Prices and totals</small></span><span class="radio-icon" aria-hidden="true"></span></button>
       </div>
     </div>
-    <div id="workspace-notice" class="notice" hidden>
-      <span id="status" role="status"></span>
-      <button type="button" class="button secondary" id="new-receipt" hidden>New receipt</button>
-    </div>
+    <div id="status" class="notice" role="status" hidden></div>
     <div class="layout">
       <div class="editor">
         <section class="panel details" aria-labelledby="details-heading">
@@ -106,6 +103,19 @@
         <button type="button" class="button secondary" id="mobile-back" hidden>Back</button>
         <button type="button" class="button primary" id="mobile-next">Continue to items</button>
       </div>
+    </div>
+  </main>
+  <main class="wrap receipt-confirmation" id="receipt-confirmation" aria-labelledby="confirmation-title" hidden>
+    <div class="panel confirmation-panel">
+      <span class="confirmation-mark" data-icon="check" aria-hidden="true"></span>
+      <h1 id="confirmation-title" tabindex="-1">Receipt saved</h1>
+      <p class="confirmation-reference" id="confirmation-reference"></p>
+      <p class="confirmation-message">Your PDF download has started. You can find the saved copy in History.</p>
+      <div class="confirmation-actions">
+        <button type="button" class="button primary" id="new-receipt">New receipt</button>
+        <button type="button" class="button secondary" data-open-history aria-haspopup="dialog" aria-controls="history-dialog">View history</button>
+      </div>
+      <a class="confirmation-download" id="download-again">Download PDF again</a>
     </div>
   </main>
   <dialog id="import-dialog" class="modal" aria-labelledby="import-title">

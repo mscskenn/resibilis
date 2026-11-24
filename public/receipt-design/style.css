@@ -128,7 +128,19 @@ input:not([type=file]):focus, select:focus { border-color: var(--focus); }
 
 .notice { padding: 10px 13px; margin-bottom: 13px; border: 1px solid #ccbae8; border-radius: 10px; background: var(--brand-wash); font-size: .94rem; overflow-wrap: anywhere; }
 .notice[data-kind=error] { background: #fff0f1; border-color: #e3aab2; color: #7b2331; }
-.notice[data-kind=success] { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.receipt-confirmation { max-width: 630px; padding-block: clamp(24px, 7vw, 76px); }
+.confirmation-panel { padding: clamp(20px, 5vw, 42px); }
+.confirmation-mark {
+  display: grid; place-items: center; width: 46px; height: 46px;
+  margin-bottom: 17px; border-radius: 50%; background: #e5f5ee; color: #17644d;
+}
+.confirmation-mark .icon { width: 25px; height: 25px; }
+.confirmation-panel h1 { font-size: clamp(1.75rem, 6vw, 2.6rem); letter-spacing: -.05em; }
+.confirmation-reference { margin-top: 12px; font-size: 1.05rem; font-weight: 720; overflow-wrap: anywhere; }
+.confirmation-message { margin-top: 8px; color: var(--muted); }
+.confirmation-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 23px; }
+.confirmation-actions .button { flex: 1 1 135px; }
+.confirmation-download { display: inline-flex; align-items: center; min-height: 44px; margin-top: 7px; text-underline-offset: 3px; }
 .item-count { display: inline-grid; place-items: center; min-width: 25px; height: 25px; padding-inline: 5px; margin-left: 4px; border-radius: 20px; font-size: .81rem; color: var(--brand-strong); background: var(--brand-wash); vertical-align: 1px; }
 .grid-help, .step-type { font-size: .91rem; color: var(--muted); }
 .segmented { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--readonly); }

@@ -12,6 +12,8 @@ import { renderPdfPreview } from './pdf-preview.mjs';
 export function mountWorkspace(root, services) {
   const lifetime = new AbortController();
   const q = id => root.querySelector('#' + id);
+  const editor = q('receipt-workspace');
+  const confirmation = q('receipt-confirmation');
   const icons={
     sheet:'<path d="M6 3h9l3 3v15H6z"/><path d="M14 3v4h4M9 11h6m-6 4h6m-6 3h4"/>',
     shield:'<path d="M12 22s7-3 7-10V6l-7-3-7 3v6c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/>',
@@ -92,11 +94,10 @@ export function mountWorkspace(root, services) {
   }
   const visibleFields=['to','from','date','receiptNo','receivedBy'];
   function status(text='',kind='') {
-    const notice=q('workspace-notice');
+    const notice=q('status');
     notice.hidden=!text;
     notice.dataset.kind=kind;
-    q('status').textContent=text;
-    q('new-receipt').hidden=kind!=='success';
+    notice.textContent=text;
   }
   function createField(key, value, placeholder='') {
     const input=element('input');
@@ -599,7 +600,7 @@ export function mountWorkspace(root, services) {
     closeProductMenu();
     step=index;
     const target=workflow[step];
-    q('receipt-workspace').dataset.mobileStep=target.id;
+    editor.dataset.mobileStep=target.id;
     updateStepProgress();
     q('mobile-back').hidden=step===0;
     q('mobile-next').textContent=target.action;
@@ -1055,7 +1056,14 @@ export function mountWorkspace(root, services) {
     const result=rows.length?`Imported ${rows.length} ${rows.length===1?'row':'rows'}.`:transferred?'Imported receipt details.':'No new fields to import.';
     status(`${result}${detailsDiffer?' Existing receipt details were kept.':''} Review your receipts before printing.`);
   });
-  q('new-receipt').addEventListener('click',()=>goToStep(0));
+  q('new-receipt').addEventListener('click',()=>{
+    drafts[type]=newDraft(type);
+    openItem=0;
+    confirmation.hidden=true;
+    editor.hidden=false;
+    render();
+    goToStep(0);
+  });
   for (const button of root.querySelectorAll('.modal .close')) button.addEventListener('click',()=>button.closest('dialog').close());
 
   const historyDialog = q('history-dialog');
@@ -1063,6 +1071,7 @@ export function mountWorkspace(root, services) {
   let historyPage = null;
   let historyLoad;
   let historyActions;
+  let historyTrigger;
   function historyEntry(entry) {
     const item = element('li', undefined, 'history-entry');
     const summary = element('div', undefined, 'history-entry-summary');
@@ -1133,18 +1142,21 @@ export function mountWorkspace(root, services) {
     }
   }
   q('history-more').addEventListener('click', loadHistory);
-  q('open-history').addEventListener('click', () => {
-    q('history-list').replaceChildren();
-    historyPage = null;
-    historyActions = new AbortController();
-    historyDialog.showModal();
-    void loadHistory();
-  });
+  for (const button of root.querySelectorAll('[data-open-history]')) {
+    button.addEventListener('click', () => {
+      historyTrigger = button;
+      q('history-list').replaceChildren();
+      historyPage = null;
+      historyActions = new AbortController();
+      historyDialog.showModal();
+      void loadHistory();
+    });
+  }
   historyDialog.addEventListener('close', () => {
     if (historyDialog.open) return;
     historyLoad?.abort();
     historyActions?.abort();
-    if (!lifetime.signal.aborted) q('open-history').focus({preventScroll:true});
+    if (!lifetime.signal.aborted) historyTrigger?.focus({preventScroll:true});
   });
 
   const operations = new WeakMap();
@@ -1183,6 +1195,24 @@ export function mountWorkspace(root, services) {
     if (!revisions) return undefined;
     const currentRevision = services.prepare(kind, draft, rowId).revision;
     return revisions.get(currentRevision)?.export?.receiptNumbers;
+  }
+
+  function showConfirmation(entry) {
+    const numbers = entry.receiptNumbers;
+    const name = types[entry.type].name;
+    const title = q('confirmation-title');
+    title.textContent = numbers.length === 1 ? 'Receipt saved' : 'Receipts saved';
+    q('confirmation-reference').textContent = numbers.length === 1
+      ? `${name} ${numbers[0]}`
+      : `${numbers.length} ${name}s · ${numbers[0]}–${numbers.at(-1)}`;
+    const link = q('download-again');
+    link.href = services.pdfUrl(entry.id, true);
+    link.download = entry.filename;
+    editor.hidden = true;
+    confirmation.hidden = false;
+    pdfDialog.close();
+    window.scrollTo(0, 0);
+    title.focus({preventScroll:true});
   }
 
   async function showPDF() {
@@ -1288,14 +1318,7 @@ export function mountWorkspace(root, services) {
           download.disabled = false;
           return;
         }
-        pdfDialog.close();
-        drafts[kind] = newDraft(kind);
-        openItem = 0;
-        render();
-        goToStep(0);
-        const numbers = entry.receiptNumbers;
-        const label = numbers.length === 1 ? `${types[kind].name} ${numbers[0]}` : `${numbers.length} ${types[kind].name.toLowerCase()}s`;
-        status(`${label} saved to History. PDF download started.`, 'success');
+        showConfirmation(entry);
       };
 
       function previewFailed(error) {
