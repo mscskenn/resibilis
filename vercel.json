@@ -1,6 +1,6 @@
 {
   "framework": "vite",
-  "git": { "deploymentEnabled": { "main": false } },
+  "git": { "deploymentEnabled": { "main": true } },
   "functions": {
     "api/index.ts": {
       "includeFiles": "{src/server/templates/*.pdf,src/server/templates/NotoSans-Regular.ttf}"

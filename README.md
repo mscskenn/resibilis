@@ -25,7 +25,7 @@ Open the loopback address printed by Vite. Add `/honor-x9c` for the interactive 
 
 ## Preview configuration
 
-- GitHub pushes to `preview` trigger Vercel Preview builds after the repository is connected. Automatic deployments from `main` are disabled during preview setup.
+- Push to `preview` for Vercel Preview builds. Push to `main` for Production builds.
 - Create a separate PostgreSQL database for Vercel Preview and apply the files under `migrations/` in order. Set `DATABASE_URL`, `RESIBILIS_ORIGIN`, `RESIBILIS_GOOGLE_CLIENT_ID`, and `RESIBILIS_SESSION_SECRET` in the preview environment. Use the full HTTPS origin and a separate random session secret of at least 32 characters.
 - Register that origin as an authorized JavaScript origin on the Google OAuth Web Client. If Google restricts the test audience, include the invited Google accounts in the OAuth test audience. Vercel Deployment Protection is a separate access check for Preview URLs.
 - With the intended database configured locally, use `npm run invite:workspace -- <Google email> <app origin>`. Share the generated seven-day link privately with the recipient. They must sign in with the matching verified Google email. First sign-in creates a private workspace with independent D and C number sequences starting at 1. Returning users sign in with Google from the app URL.
