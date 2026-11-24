@@ -43,7 +43,10 @@
         <button class="type-button" data-type="counter" aria-pressed="false" aria-label="Counter Receipt"><span class="type-icon" data-icon="receipt"></span><span class="type-label"><strong>Counter</strong><small>Prices and totals</small></span><span class="radio-icon" aria-hidden="true"></span></button>
       </div>
     </div>
-    <div id="status" class="notice" role="status" hidden></div>
+    <div id="workspace-notice" class="notice" hidden>
+      <span id="status" role="status"></span>
+      <button type="button" class="button secondary" id="new-receipt" hidden>New receipt</button>
+    </div>
     <div class="layout">
       <div class="editor">
         <section class="panel details" aria-labelledby="details-heading">
@@ -82,7 +85,6 @@
           </section>
           <div class="review-actions">
             <button type="button" class="button secondary" data-export-csv><span data-icon="download"></span>Save CSV</button>
-            <button type="button" class="button secondary" data-new-receipt>New receipt</button>
           </div>
         </section>
       </div>
@@ -95,7 +97,6 @@
     <div class="actionbar desktop-actions">
       <div class="actionbar-in">
         <span id="draft-info">0 items</span>
-        <button type="button" class="button secondary" data-new-receipt>New receipt</button>
         <button id="export-csv" data-export-csv class="button secondary"><span data-icon="download"></span>Save CSV</button>
         <button id="preview" class="button primary"><span data-icon="preview"></span>Preview receipt</button>
       </div>
@@ -112,18 +113,10 @@
     <div class="modal-body" id="import-review"></div>
     <footer class="modal-foot"><button class="button secondary close">Cancel</button><button class="button primary" id="confirm-import">Add to receipt</button></footer>
   </dialog>
-  <dialog id="new-receipt-dialog" class="modal" aria-labelledby="new-receipt-title">
-    <header class="modal-head"><h2 id="new-receipt-title">Start a new receipt?</h2></header>
-    <div class="modal-body"><p>This clears the current draft. You can find generated PDFs in History. Save a CSV if you want to edit this draft later.</p></div>
-    <footer class="modal-foot">
-      <button class="button secondary close" type="button" autofocus>Keep editing</button>
-      <button class="button primary" type="button" id="confirm-new-receipt">Start new</button>
-    </footer>
-  </dialog>
   <dialog id="pdf-dialog" class="modal pdf-modal" aria-labelledby="pdf-title">
     <header class="modal-head"><div><h2 id="pdf-title">Receipt preview</h2><p id="pdf-status" role="status"></p></div><button class="button secondary close" aria-label="Close preview">Done</button></header>
     <div class="pdf-pages" id="pdf-pages"></div>
-    <footer class="modal-foot"><button class="button secondary" type="button" id="retry-history" hidden>Retry saving</button><a class="button secondary" id="open-pdf" target="_blank" rel="noopener"><span data-icon="external"></span>Open or print</a><a class="button primary" id="download-pdf"><span data-icon="download"></span>Download PDF</a></footer>
+    <footer class="modal-foot"><button class="button secondary" type="button" id="retry-history" hidden>Retry saving</button><a class="button secondary" id="open-pdf" target="_blank" rel="noopener"><span data-icon="external"></span>Open or print</a><button type="button" class="button primary" id="download-pdf" disabled><span data-icon="download"></span>Download PDF</button></footer>
   </dialog>
   <dialog id="history-dialog" class="modal history-modal" aria-labelledby="history-title">
     <header class="modal-head">

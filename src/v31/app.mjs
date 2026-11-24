@@ -78,7 +78,6 @@ export function mountWorkspace(root, services) {
   const usesProductCatalog=()=>current().details.to===fungCompany;
   const defaultMode=()=>type==='delivery'||mobile.matches?'cards':'grid';
   const fieldLabel=key=>key==='to'&&type==='delivery'?'Deliver to':labels[key];
-  const hasDraftContent=draft=>activeReceipts(type,draft.items).length || ['to','receivedBy'].some(key=>clean(draft.details[key]));
   function receiptNumbers(draft) {
     const rows=activeReceipts(type,draft.items);
     const assigned=assignedNumbers(draft,type);
@@ -93,10 +92,11 @@ export function mountWorkspace(root, services) {
   }
   const visibleFields=['to','from','date','receiptNo','receivedBy'];
   function status(text='',kind='') {
-    const node=q('status');
-    node.textContent=text;
-    node.dataset.kind=kind;
-    node.hidden=!text;
+    const notice=q('workspace-notice');
+    notice.hidden=!text;
+    notice.dataset.kind=kind;
+    q('status').textContent=text;
+    q('new-receipt').hidden=kind!=='success';
   }
   function createField(key, value, placeholder='') {
     const input=element('input');
@@ -913,13 +913,19 @@ export function mountWorkspace(root, services) {
     const number=assignedNumbers(current(),type)?.[0];
     return `${type}-receipt${type==='delivery'&&rows.length>1?'s':''}${number?'-'+number:''}.${ext}`;
   }
+  function downloadFile(blob, filename) {
+    const url=URL.createObjectURL(blob);
+    const link=element('a');
+    link.href=url;
+    link.download=filename;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30_000);
+  }
   function exportCSV() {
     const draft = current();
     const numbers = assignedNumbers(draft, type);
     const rows = activeReceipts(type, draft.items).map((row, index) => ({...row, receiptNo:numbers?.[type==='counter'?0:index]}));
-    const url=URL.createObjectURL(new Blob([makeCSV(type,draft.details,rows)],{type:'text/csv;charset=utf-8'}));
-    const a=element('a');a.href=url;a.download=fileName('csv');a.click();
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    downloadFile(new Blob([makeCSV(type,draft.details,rows)],{type:'text/csv;charset=utf-8'}),fileName('csv'));
   }
   root.querySelectorAll('[data-export-csv]').forEach(button=>button.addEventListener('click',exportCSV));
   q('import-file').addEventListener('click',()=>q('file-input').click());
@@ -1049,20 +1055,7 @@ export function mountWorkspace(root, services) {
     const result=rows.length?`Imported ${rows.length} ${rows.length===1?'row':'rows'}.`:transferred?'Imported receipt details.':'No new fields to import.';
     status(`${result}${detailsDiffer?' Existing receipt details were kept.':''} Review your receipts before printing.`);
   });
-  function startNewReceipt() {
-    drafts[type]=newDraft(type);
-    openItem=0;
-    q('new-receipt-dialog').close();
-    render();
-    goToStep(0);
-  }
-  root.querySelectorAll('[data-new-receipt]').forEach(button=>button.addEventListener('click',()=>{
-    const draft=current();
-    if (hasDraftContent(draft)) {
-      q('new-receipt-dialog').showModal();
-    } else startNewReceipt();
-  }));
-  q('confirm-new-receipt').addEventListener('click',startNewReceipt);
+  q('new-receipt').addEventListener('click',()=>goToStep(0));
   for (const button of root.querySelectorAll('.modal .close')) button.addEventListener('click',()=>button.closest('dialog').close());
 
   const historyDialog = q('history-dialog');
@@ -1097,12 +1090,7 @@ export function mountWorkspace(root, services) {
       try {
         const blob = await services.pdf(entry.id, signal);
         if (signal.aborted) return;
-        const url = URL.createObjectURL(blob);
-        const link = element('a');
-        link.href = url;
-        link.download = entry.filename;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        downloadFile(blob, entry.filename);
       } catch (error) {
         if (!signal.aborted) {
           q('history-status').textContent = 'Couldn’t download the PDF. Try again.';
@@ -1162,6 +1150,7 @@ export function mountWorkspace(root, services) {
   const operations = new WeakMap();
   const rowIds = new WeakMap();
   const pdfDialog = q('pdf-dialog');
+  const download = q('download-pdf');
   let previewRequest;
   function rowId(row) {
     if (!rowIds.has(row)) rowIds.set(row, crypto.randomUUID());
@@ -1229,16 +1218,15 @@ export function mountWorkspace(root, services) {
     const pages = q('pdf-pages');
     const retry = q('retry-history');
     const statusNode = q('pdf-status');
-    const links = [q('download-pdf'), q('open-pdf')];
+    const openPdf = q('open-pdf');
     status();
     q('pdf-title').textContent = types[kind].name;
     pages.replaceChildren();
     retry.hidden = true;
     retry.onclick = null;
-    for (const link of links) {
-      link.removeAttribute('href');
-      link.setAttribute('aria-disabled', 'true');
-    }
+    openPdf.removeAttribute('href');
+    openPdf.setAttribute('aria-disabled', 'true');
+    download.disabled = true;
     pdfDialog.showModal();
 
     async function saveAndPreview() {
@@ -1271,21 +1259,55 @@ export function mountWorkspace(root, services) {
       }
 
       statusNode.textContent = 'Saved to History · A4 · Open PDF to print';
-      q('open-pdf').href = services.pdfUrl(entry.id);
-      q('download-pdf').href = services.pdfUrl(entry.id, true);
-      q('download-pdf').download = entry.filename;
-      for (const link of links) link.removeAttribute('aria-disabled');
+      openPdf.href = services.pdfUrl(entry.id);
+      openPdf.removeAttribute('aria-disabled');
+      let pdfFile;
+      function getPdfFile() {
+        pdfFile ??= services.pdf(entry.id, request.signal).catch(error => {
+          pdfFile = undefined;
+          throw error;
+        });
+        return pdfFile;
+      }
+
+      let downloadAttempted = false;
+      download.disabled = false;
+      download.onclick = async () => {
+        if (!isCurrent()) return;
+        downloadAttempted = true;
+        download.disabled = true;
+        statusNode.textContent = 'Preparing PDF download…';
+        try {
+          const blob = await getPdfFile();
+          if (!isCurrent()) return;
+          downloadFile(blob, entry.filename);
+        } catch (error) {
+          if (!isCurrent()) return;
+          if (error.status === 401) { services.expire(); return; }
+          statusNode.textContent = 'Couldn’t start the PDF download. The receipt is saved in History. Try again.';
+          download.disabled = false;
+          return;
+        }
+        pdfDialog.close();
+        drafts[kind] = newDraft(kind);
+        openItem = 0;
+        render();
+        goToStep(0);
+        const numbers = entry.receiptNumbers;
+        const label = numbers.length === 1 ? `${types[kind].name} ${numbers[0]}` : `${numbers.length} ${types[kind].name.toLowerCase()}s`;
+        status(`${label} saved to History. PDF download started.`, 'success');
+      };
 
       function previewFailed(error) {
         if (!isCurrent()) return;
         if (error.status === 401) { services.expire(); return; }
-        statusNode.textContent = 'Saved to History. Open the PDF to preview or print.';
+        if (!downloadAttempted) statusNode.textContent = 'Saved to History. Open the PDF to preview or print.';
       }
       try {
-        const [{openPDF}, blob] = await Promise.all([import('./pdf.mjs'), services.pdf(entry.id, request.signal)]);
+        const [{openPDF}, blob] = await Promise.all([import('./pdf.mjs'), getPdfFile()]);
         if (!isCurrent()) return;
         const pdf = await openPDF(new Uint8Array(await blob.arrayBuffer()));
-        if (isCurrent()) statusNode.textContent = 'Saved to History · A4 · ' + pdf.numPages + (pdf.numPages === 1 ? ' sheet' : ' sheets');
+        if (isCurrent() && !downloadAttempted) statusNode.textContent = 'Saved to History · A4 · ' + pdf.numPages + (pdf.numPages === 1 ? ' sheet' : ' sheets');
         await renderPdfPreview(pdf, pages, request.signal, previewFailed);
       } catch (error) {
         previewFailed(error);
@@ -1302,6 +1324,7 @@ export function mountWorkspace(root, services) {
     previewRequest?.abort();
     previewRequest = undefined;
     q('retry-history').onclick = null;
+    download.onclick = null;
     q('pdf-pages').replaceChildren();
   });
   const signOut = q('workspace-sign-out');
