@@ -7,7 +7,6 @@ import './receipt-stage.css';
 interface ReceiptStage3DProps {
   activeSheet: ReceiptSheetKind;
   onSelectSheet?: (sheet: ReceiptSheetKind) => void;
-  compact?: boolean;
 }
 
 interface Pose {
@@ -141,19 +140,19 @@ function applyPose(actor: SheetActor, pose: Pose, breathOffset: number) {
   actor.material.opacity = pose.opacity;
 }
 
-function FallbackReceiptStack({ activeSheet, onSelectSheet, compact }: ReceiptStage3DProps) {
+function FallbackReceiptStack({ activeSheet, onSelectSheet }: ReceiptStage3DProps) {
   const [tilt, setTilt] = useState({ x: 4, y: -10 });
   const [shuffling, setShuffling] = useState(false);
   const lastSheetRef = useRef<ReceiptSheetKind>(activeSheet);
 
   useEffect(() => {
-    if (compact || activeSheet === lastSheetRef.current) return;
+    if (activeSheet === lastSheetRef.current) return;
     lastSheetRef.current = activeSheet;
     if (prefersReducedMotion()) return;
     setShuffling(true);
     const timer = window.setTimeout(() => setShuffling(false), 210);
     return () => window.clearTimeout(timer);
-  }, [activeSheet, compact]);
+  }, [activeSheet]);
 
   function sheetStateClass(kind: ReceiptSheetKind): string {
     const isFront = activeSheet === kind;
@@ -163,7 +162,7 @@ function FallbackReceiptStack({ activeSheet, onSelectSheet, compact }: ReceiptSt
 
   return (
     <div
-      className={`fallback-stage ${compact ? 'is-compact' : ''}`}
+      className="fallback-stage"
       style={{ '--tilt-x': `${tilt.x}deg`, '--tilt-y': `${tilt.y}deg` } as React.CSSProperties}
       onMouseMove={(event) => {
         if (prefersReducedMotion()) return;
@@ -179,7 +178,6 @@ function FallbackReceiptStack({ activeSheet, onSelectSheet, compact }: ReceiptSt
           type="button"
           className={`fallback-sheet ${sheetStateClass('delivery')}`}
           onClick={() => onSelectSheet?.(activeSheet === 'delivery' ? 'counter' : 'delivery')}
-          disabled={compact}
           aria-label="Inspect Delivery Receipt layout"
         >
           <div className="fallback-sheet-head">
@@ -210,42 +208,40 @@ function FallbackReceiptStack({ activeSheet, onSelectSheet, compact }: ReceiptSt
           </div>
         </button>
 
-        {!compact && (
-          <button
-            type="button"
-            className={`fallback-sheet ${sheetStateClass('counter')}`}
-            onClick={() => onSelectSheet?.(activeSheet === 'counter' ? 'delivery' : 'counter')}
-            aria-label="Inspect Counter Receipt layout"
-          >
-            <div className="fallback-sheet-head">
-              <div>
-                <strong>COUNTER RECEIPT</strong>
-                <span>To: {COUNTER_SAMPLE.to}</span>
+        <button
+          type="button"
+          className={`fallback-sheet ${sheetStateClass('counter')}`}
+          onClick={() => onSelectSheet?.(activeSheet === 'counter' ? 'delivery' : 'counter')}
+          aria-label="Inspect Counter Receipt layout"
+        >
+          <div className="fallback-sheet-head">
+            <div>
+              <strong>COUNTER RECEIPT</strong>
+              <span>To: {COUNTER_SAMPLE.to}</span>
+            </div>
+            <span className="fallback-badge">{COUNTER_SAMPLE.receiptNo}</span>
+          </div>
+          <div className="fallback-rows">
+            {COUNTER_SAMPLE.rows.map((row) => (
+              <div key={row.description} className="fallback-row">
+                <span>{row.description}</span>
+                <span>{row.size}</span>
+                <span>{row.quantity}</span>
+                <span>{row.amount}</span>
               </div>
-              <span className="fallback-badge">{COUNTER_SAMPLE.receiptNo}</span>
-            </div>
-            <div className="fallback-rows">
-              {COUNTER_SAMPLE.rows.map((row) => (
-                <div key={row.description} className="fallback-row">
-                  <span>{row.description}</span>
-                  <span>{row.size}</span>
-                  <span>{row.quantity}</span>
-                  <span>{row.amount}</span>
-                </div>
-              ))}
-            </div>
-            <div className="fallback-total">
-              <span>TOTAL</span>
-              <strong>{COUNTER_SAMPLE.totalAmount}</strong>
-            </div>
-          </button>
-        )}
+            ))}
+          </div>
+          <div className="fallback-total">
+            <span>TOTAL</span>
+            <strong>{COUNTER_SAMPLE.totalAmount}</strong>
+          </div>
+        </button>
       </div>
     </div>
   );
 }
 
-export function ReceiptStage3D({ activeSheet, onSelectSheet, compact = false }: ReceiptStage3DProps) {
+export function ReceiptStage3D({ activeSheet, onSelectSheet }: ReceiptStage3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglFailed, setWebglFailed] = useState(false);
 
@@ -289,7 +285,7 @@ export function ReceiptStage3D({ activeSheet, onSelectSheet, compact = false }: 
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 30);
-    camera.position.set(0, 0.02, compact ? 5.6 : 6.1);
+    camera.position.set(0, 0.02, 6.1);
 
     const ambient = new THREE.AmbientLight('#e8e0f5', 1.35);
     const keyLight = new THREE.DirectionalLight('#fff8ef', 1.45);
@@ -324,8 +320,7 @@ export function ReceiptStage3D({ activeSheet, onSelectSheet, compact = false }: 
     const delivery = createSheetActor('delivery', geometry, shadowGeo, shadowMat, maxAnisotropy);
     const counter = createSheetActor('counter', geometry, shadowGeo, shadowMat, maxAnisotropy);
 
-    rig.add(delivery.mesh);
-    if (!compact) rig.add(counter.mesh);
+    rig.add(delivery.mesh, counter.mesh);
 
     const pointerTarget = { x: 0, y: 0 };
     const pointerCurrent = { x: 0, y: 0 };
@@ -342,12 +337,6 @@ export function ReceiptStage3D({ activeSheet, onSelectSheet, compact = false }: 
 
       rig.rotation.y = reduced ? 0 : pointerCurrent.x * 0.24;
       rig.rotation.x = reduced ? 0 : -pointerCurrent.y * 0.16;
-
-      if (compact) {
-        applyPose(delivery, { ...FRONT_POSE, x: 0, y: 0, z: 0.15, rotY: -0.14 }, breath);
-        renderer.render(scene, camera);
-        return;
-      }
 
       const active = activeRef.current;
       let progress = 1;
@@ -399,7 +388,7 @@ export function ReceiptStage3D({ activeSheet, onSelectSheet, compact = false }: 
     }
 
     function onClick(event: MouseEvent) {
-      if (compact || !selectRef.current) return;
+      if (!selectRef.current) return;
       const rect = renderer.domElement.getBoundingClientRect();
       ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
@@ -450,20 +439,18 @@ export function ReceiptStage3D({ activeSheet, onSelectSheet, compact = false }: 
       shadowMat.dispose();
       renderer.dispose();
     };
-  }, [compact]);
+  }, []);
 
   if (webglFailed) {
-    return <FallbackReceiptStack activeSheet={activeSheet} onSelectSheet={onSelectSheet} compact={compact} />;
+    return <FallbackReceiptStack activeSheet={activeSheet} onSelectSheet={onSelectSheet} />;
   }
 
   return (
     <div
       ref={containerRef}
-      className={`receipt-stage-3d ${compact ? 'is-compact' : ''}`}
+      className="receipt-stage-3d"
       role="img"
-      aria-label={compact
-        ? 'Delivery receipt preview sheet'
-        : `Interactive receipt preview currently showing ${activeSheet === 'delivery' ? 'Delivery Receipt' : 'Counter Receipt'}. Click a sheet or use the toggle buttons below to switch layouts.`}
+      aria-label={`Interactive receipt preview currently showing ${activeSheet === 'delivery' ? 'Delivery Receipt' : 'Counter Receipt'}. Click a sheet or use the toggle buttons below to switch layouts.`}
     />
   );
 }

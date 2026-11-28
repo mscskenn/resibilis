@@ -68,20 +68,100 @@
   color: #fffdfa;
 }
 
-.auth-theater-stage {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  max-width: 420px;
+.auth-theater-content {
+  width: min(100%, 460px);
   margin-inline: auto;
+  display: grid;
+  gap: 14px;
 }
 
-.auth-stage-placeholder {
-  width: 240px;
-  height: 320px;
-  border-radius: 12px;
-  background: rgba(255, 253, 250, 0.08);
-  border: 1px solid rgba(255, 253, 250, 0.14);
+.auth-theater-kicker {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #c6b5f5;
+}
+
+.auth-theater-title {
+  font-size: clamp(1.75rem, 3.2vw, 2.3rem);
+  line-height: 1.06;
+  letter-spacing: -0.045em;
+  font-weight: 800;
+  color: #fffdfa;
+}
+
+.auth-theater-lead {
+  font-size: 0.94rem;
+  line-height: 1.58;
+  color: #c9c0d8;
+  max-width: 44ch;
+}
+
+.auth-desk-slip {
+  margin-top: 8px;
+  border-radius: 16px;
+  border: 1px solid #dfd9e4;
+  background: var(--paper);
+  color: var(--ink);
+  overflow: hidden;
+  box-shadow: 0 24px 54px rgba(6, 3, 14, 0.42);
+}
+
+.auth-desk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid #ece6f3;
+}
+
+.auth-desk-row:last-of-type {
+  border-bottom: 0;
+}
+
+.auth-desk-row strong {
+  display: block;
+  font-size: 0.92rem;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.auth-desk-row span {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.81rem;
+  color: var(--muted);
+}
+
+.auth-desk-tag {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--brand-wash);
+  color: var(--brand-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  font-weight: 750;
+}
+
+.auth-desk-perforation {
+  padding-inline: 18px;
+  margin-block: 2px;
+}
+
+.auth-desk-siloed {
+  padding: 12px 18px 15px;
+  background: #faf8fd;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: #4f4463;
+}
+
+.auth-desk-siloed strong {
+  color: var(--brand-strong);
 }
 
 .auth-theater-foot strong {
@@ -458,11 +538,11 @@
   }
 
   .auth-theater {
-    gap: 16px;
+    gap: 18px;
     padding-bottom: 24px;
   }
 
-  .auth-theater-stage {
+  .auth-desk-slip {
     display: none;
   }
 

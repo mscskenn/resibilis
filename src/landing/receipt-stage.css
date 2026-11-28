@@ -5,11 +5,6 @@
   cursor: pointer;
 }
 
-.receipt-stage-3d.is-compact {
-  height: 360px;
-  cursor: default;
-}
-
 .receipt-stage-canvas {
   display: block;
   width: 100%;
@@ -25,10 +20,6 @@
   place-items: center;
   --tilt-x: 4deg;
   --tilt-y: -10deg;
-}
-
-.fallback-stage.is-compact {
-  min-height: 300px;
 }
 
 .fallback-stack {

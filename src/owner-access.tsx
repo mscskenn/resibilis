@@ -7,9 +7,6 @@ import type { AuthenticatedWorkspaceSession } from './workspace-access.ts';
 export { Brand };
 
 const LandingPage = lazy(() => import('./landing/LandingPage.tsx'));
-const ReceiptStage3D = lazy(() =>
-  import('./landing/ReceiptStage3D.tsx').then((module) => ({ default: module.ReceiptStage3D })),
-);
 
 type GoogleButton = {
   initialize(config: { client_id: string; nonce: string; login_hint?: string; callback: (response: { credential: string }) => void }): void;
@@ -160,16 +157,60 @@ function SignIn({
           )}
         </div>
 
-        <div className="auth-theater-stage">
-          <Suspense fallback={<div className="auth-stage-placeholder" aria-hidden="true" />}>
-            <ReceiptStage3D activeSheet="delivery" compact />
-          </Suspense>
+        <div className="auth-theater-content">
+          <span className="auth-theater-kicker">
+            {inviteToken === undefined ? 'Private Desk · Per Google Account' : 'Workspace Invitation'}
+          </span>
+          <h2 className="auth-theater-title">
+            {inviteToken === undefined ? 'Your own numbered receipt desk.' : 'Step into your invited workspace.'}
+          </h2>
+          <p className="auth-theater-lead">
+            {inviteToken === undefined
+              ? 'Signing in opens a private workspace with its own Delivery and Counter numbering, ready to create and archive A4 receipts.'
+              : 'Use the invited Google account to continue the existing Delivery and Counter number sequences and saved receipt archive.'}
+          </p>
+
+          <div className="auth-desk-slip" aria-label="Included in your workspace">
+            <div className="auth-desk-row">
+              <div>
+                <strong>Delivery Series</strong>
+                <span>Two numbered stock receipts per A4 sheet</span>
+              </div>
+              <span className="auth-desk-tag">{inviteToken === undefined ? 'D001 →' : 'Series D'}</span>
+            </div>
+            <div className="auth-desk-row">
+              <div>
+                <strong>Counter Series</strong>
+                <span>Line pricing, totals, and continuation pages</span>
+              </div>
+              <span className="auth-desk-tag">{inviteToken === undefined ? 'C001 →' : 'Series C'}</span>
+            </div>
+            <div className="auth-desk-row">
+              <div>
+                <strong>Saved PDF History</strong>
+                <span>Reopen or reprint exact originals anytime</span>
+              </div>
+              <span className="auth-desk-tag">Private</span>
+            </div>
+
+            <div className="slip-perforation auth-desk-perforation" aria-hidden="true">
+              <span />
+              <small>CONNECTED TO SILOED</small>
+              <span />
+            </div>
+
+            <p className="auth-desk-siloed">
+              Finished receipts carry their date and totals straight into <strong>Siloed</strong> (one-tap sharing on Android phones).
+            </p>
+          </div>
         </div>
 
         <div className="auth-theater-foot">
-          <strong>Bespoke for one client · Private per Google account.</strong>
+          <strong>Bespoke for one client · Safe to explore.</strong>
           <p>
-            Built around one garment client’s exact receipt templates. Signing in opens your own separate workspace and numbering sequence.
+            {inviteToken === undefined
+              ? 'Built around one garment client’s exact layouts. Visiting from a portfolio? Your test receipts stay isolated in your own account.'
+              : 'Only the invited Google account can claim this link.'}
           </p>
         </div>
       </aside>
