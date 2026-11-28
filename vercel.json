@@ -11,9 +11,15 @@
     { "source": "/api/session", "destination": "/api?endpoint=session" },
     { "source": "/api/receipts", "destination": "/api?endpoint=receipts" },
     { "source": "/api/pdf/:id", "destination": "/api?endpoint=pdf/:id" },
-    { "source": "/honor-x9c", "destination": "/honor-x9c.html" }
+    { "source": "/honor-x9c", "destination": "/honor-x9c.html" },
+    { "source": "/sign-in", "destination": "/index.html" },
+    { "source": "/signed-out", "destination": "/index.html" },
+    { "source": "/welcome", "destination": "/index.html" }
   ],
   "headers": [
-    { "source": "/", "headers": [{ "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }] }
+    { "source": "/", "headers": [{ "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }] },
+    { "source": "/sign-in", "headers": [{ "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }] },
+    { "source": "/signed-out", "headers": [{ "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }] },
+    { "source": "/welcome", "headers": [{ "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }] }
   ]
 }

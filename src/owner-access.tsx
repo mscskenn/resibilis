@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { parseRoute, resolveAccessScreen, routePath, type PublicRoute, type SessionStatus } from './access-route.ts';
+import { Brand } from './brand.tsx';
 import { receiptClient, ReceiptRequestError } from './receipt-client.ts';
 import type { AuthenticatedWorkspaceSession } from './workspace-access.ts';
+
+export { Brand };
+
+const LandingPage = lazy(() => import('./landing/LandingPage.tsx'));
+const ReceiptStage3D = lazy(() =>
+  import('./landing/ReceiptStage3D.tsx').then((module) => ({ default: module.ReceiptStage3D })),
+);
 
 type GoogleButton = {
   initialize(config: { client_id: string; nonce: string; login_hint?: string; callback: (response: { credential: string }) => void }): void;
@@ -32,14 +41,18 @@ function loadGoogle() {
   return googleScript;
 }
 
-export function Brand() {
-  return <span className="brand"><span className="brand-mark" aria-hidden="true">
-    <svg className="icon" viewBox="0 0 24 24"><path d="M6 3h9l3 3v15H6zM14 3v4h4M9 11h6m-6 4h6m-6 3h4" /></svg>
-  </span>ResiBilis</span>;
-}
-
 function invitationFromUrl() {
   return new URLSearchParams(window.location.hash.slice(1)).get('invite') ?? undefined;
+}
+
+function readRouteFromWindow(): PublicRoute {
+  return parseRoute(window.location.pathname, window.location.search);
+}
+
+function readDevPreviewOverride(): 'sign-in' | 'signed-out' | undefined {
+  if (!import.meta.env.DEV) return undefined;
+  const preview = new URLSearchParams(window.location.search).get('preview');
+  return preview === 'sign-in' || preview === 'signed-out' ? preview : undefined;
 }
 
 const rememberedAccountKey = 'resibilis-remembered-google-account';
@@ -54,7 +67,17 @@ function forgetRememberedAccount() {
   catch { /* Sign-in and sign-out still work when browser storage is unavailable. */ }
 }
 
-function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (session: AuthenticatedWorkspaceSession) => void; expired: boolean; inviteToken?: string }) {
+function SignIn({
+  onSuccess,
+  onBackToLanding,
+  expired,
+  inviteToken,
+}: {
+  onSuccess: (session: AuthenticatedWorkspaceSession) => void;
+  onBackToLanding?: () => void;
+  expired: boolean;
+  inviteToken?: string;
+}) {
   const heading = useRef<HTMLHeadingElement>(null);
   const button = useRef<HTMLDivElement>(null);
   const staySignedIn = useRef<HTMLInputElement>(null);
@@ -126,47 +149,133 @@ function SignIn({ onSuccess, expired, inviteToken }: { onSuccess: (session: Auth
   }, [attempt, inviteToken, loginHint, onSuccess]);
 
   return (
-    <main className="login-layout">
-      <section className="login-panel" aria-labelledby="login-heading">
-        <header className="login-header">
+    <main className="auth-split">
+      <aside className="auth-theater" aria-label="ResiBilis workspace overview">
+        <div className="auth-theater-top">
           <Brand />
-          <h1 ref={heading} id="login-heading" tabIndex={-1}>{inviteToken === undefined ? 'Sign in to your workspace' : 'Accept your invitation'}</h1>
-          <p>{inviteToken === undefined ? 'Use Google to access your receipts and history.' : 'Use the Google account that received the invitation.'}</p>
-        </header>
-        {expired && <p className="info-note">Your session expired. Sign in to continue.</p>}
-        {loginHint && <div className="remembered-account" id="remembered-google-account">
-          <span className="remembered-avatar" aria-hidden="true">{Array.from(loginHint)[0].toUpperCase()}</span>
-          <div className="remembered-identity"><span>Saved on this browser</span><strong>{loginHint}</strong></div>
-          <button id="forget-saved-google-account" type="button" className="account-action" disabled={state === 'signing'}
-            aria-label="Forget saved Google account" onClick={() => {
-              forgetRememberedAccount();
-              setRememberedEmail(undefined);
-              heading.current?.focus();
-            }}>Forget</button>
-        </div>}
-        <div className="login-provider">
-          <div className="google-button" ref={button} aria-hidden={state !== 'ready'} inert={state !== 'ready'} />
-          {(state === 'loading' || state === 'signing') && <p className="muted" role="status">{state === 'signing' ? 'Signing in…' : 'Loading Google sign-in…'}</p>}
-          {state === 'failed' && <><p className="field-error" role="alert">{message}</p><button type="button" className="button secondary" onClick={() => {
-            challengeRequest.current = null;
-            setMessage('');
-            setAttempt((value) => value + 1);
-          }}>Try again</button></>}
-          {savedAccount && <button id="use-another-google-account" type="button" className="account-action" disabled={state === 'signing'}
-            onClick={() => setUseAnotherAccount((current) => !current)}>{loginHint ? 'Use another account' : 'Use saved account'}</button>}
+          {!expired && onBackToLanding && (
+            <button type="button" className="auth-back-link" onClick={onBackToLanding}>
+              ← Back to overview
+            </button>
+          )}
         </div>
-        <fieldset className="login-options" aria-label="Sign-in preferences" disabled={state === 'signing'}>
-          <div className="access-option">
-            <input id="stay-signed-in" type="checkbox" ref={staySignedIn} aria-describedby="stay-signed-in-help" />
-            <div><label htmlFor="stay-signed-in">Stay signed in</label><small id="stay-signed-in-help">For up to 30 days on this browser.</small></div>
+
+        <div className="auth-theater-stage">
+          <Suspense fallback={<div className="auth-stage-placeholder" aria-hidden="true" />}>
+            <ReceiptStage3D activeSheet="delivery" compact />
+          </Suspense>
+        </div>
+
+        <div className="auth-theater-foot">
+          <strong>Bespoke for one client · Private per Google account.</strong>
+          <p>
+            Built around one garment client’s exact receipt templates. Signing in opens your own separate workspace and numbering sequence.
+          </p>
+        </div>
+      </aside>
+
+      <section className="auth-form-col" aria-labelledby="login-heading">
+        <div className="login-panel">
+          <header className="login-header">
+            <span className="auth-kicker">{inviteToken === undefined ? 'Workspace Access' : 'Workspace Invitation'}</span>
+            <h1 ref={heading} id="login-heading" tabIndex={-1}>
+              {inviteToken === undefined ? 'Sign in to ResiBilis' : 'Accept your invitation'}
+            </h1>
+            <p>
+              {inviteToken === undefined
+                ? 'Continue with Google to open your receipts and history.'
+                : 'Use the Google account that received the invitation.'}
+            </p>
+          </header>
+
+          {expired && <p className="info-note">Your session expired. Sign in to pick up right where you left off.</p>}
+
+          {loginHint && <div className="remembered-account" id="remembered-google-account">
+            <span className="remembered-avatar" aria-hidden="true">{Array.from(loginHint)[0].toUpperCase()}</span>
+            <div className="remembered-identity"><span>Saved on this browser</span><strong>{loginHint}</strong></div>
+            <button id="forget-saved-google-account" type="button" className="account-action" disabled={state === 'signing'}
+              aria-label="Forget saved Google account" onClick={() => {
+                forgetRememberedAccount();
+                setRememberedEmail(undefined);
+                heading.current?.focus();
+              }}>Forget</button>
+          </div>}
+
+          <div className="login-provider">
+            <div className="google-button" ref={button} aria-hidden={state !== 'ready'} inert={state !== 'ready'} />
+            {(state === 'loading' || state === 'signing') && <p className="muted" role="status">{state === 'signing' ? 'Signing in…' : 'Loading Google sign-in…'}</p>}
+            {state === 'failed' && <><p className="field-error" role="alert">{message}</p><button type="button" className="button secondary" onClick={() => {
+              challengeRequest.current = null;
+              setMessage('');
+              setAttempt((value) => value + 1);
+            }}>Try again</button></>}
+            {savedAccount && <button id="use-another-google-account" type="button" className="account-action" disabled={state === 'signing'}
+              onClick={() => setUseAnotherAccount((current) => !current)}>{loginHint ? 'Use another account' : 'Use saved account'}</button>}
           </div>
-        </fieldset>
+
+          <fieldset className="login-options" aria-label="Sign-in preferences" disabled={state === 'signing'}>
+            <div className="access-option">
+              <input id="stay-signed-in" type="checkbox" ref={staySignedIn} aria-describedby="stay-signed-in-help" />
+              <div><label htmlFor="stay-signed-in">Stay signed in</label><small id="stay-signed-in-help">For up to 30 days on this browser.</small></div>
+            </div>
+          </fieldset>
+        </div>
       </section>
     </main>
   );
 }
 
-type SessionState = { status: 'checking' | 'ready' | 'locked' | 'expired' | 'failed'; workspaceId?: string; senderName?: string };
+function SignedOutScreen({
+  forgotAccount,
+  onSignIn,
+  onBackToLanding,
+}: {
+  forgotAccount: boolean;
+  onSignIn: () => void;
+  onBackToLanding: () => void;
+}) {
+  return (
+    <main className="theater-screen signed-out-layout">
+      <header className="theater-screen-bar">
+        <Brand />
+      </header>
+
+      <section className="signed-out-slip" aria-labelledby="signed-out-heading">
+        <div className="signed-out-body">
+          <span className="session-pill">SESSION CLOSED</span>
+          <h1 id="signed-out-heading">You’re signed out</h1>
+          <p>
+            Your issued receipts and numbering sequences remain safely stored in your workspace for next time.
+          </p>
+          {forgotAccount && (
+            <p className="signed-out-note">Your saved Google account hint was also removed from this browser.</p>
+          )}
+        </div>
+
+        <div className="slip-perforation" aria-hidden="true">
+          <span />
+          <small>SAFE ON THIS DEVICE</small>
+          <span />
+        </div>
+
+        <div className="signed-out-actions">
+          <button type="button" className="button primary" onClick={onSignIn}>
+            Sign back in
+          </button>
+          <button type="button" className="button secondary" onClick={onBackToLanding}>
+            Back to landing
+          </button>
+        </div>
+      </section>
+
+      <p className="theater-footnote">
+        Need to pick up another batch later? Sign back in anytime with your Google account.
+      </p>
+    </main>
+  );
+}
+
+type SessionState = { status: SessionStatus; workspaceId?: string; senderName?: string };
 type SessionChange = 'signed-in' | 'signed-out';
 type SessionCheck = 'foreground' | 'background' | 'signed-out';
 const sessionChannel = 'resibilis-session-change';
@@ -175,10 +284,27 @@ export type WorkspaceAccess = { workspaceId: string; senderName?: string; active
 
 export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) => ReactNode }) {
   const [{ status, workspaceId, senderName }, setSession] = useState<SessionState>({ status: 'checking' });
+  const [route, setRoute] = useState<PublicRoute>(readRouteFromWindow);
+  const [devPreview, setDevPreview] = useState<'sign-in' | 'signed-out' | undefined>(readDevPreviewOverride);
+  const [forgotOnSignOut, setForgotOnSignOut] = useState(false);
   const [inviteToken, setInviteToken] = useState(invitationFromUrl);
   const appliedInvitation = useRef(inviteToken);
   const sessionRequest = useRef<symbol | null>(null);
   const peers = useRef<BroadcastChannel>(null);
+
+  const navigate = useCallback((nextRoute: PublicRoute, replace = false) => {
+    const nextPath = routePath(nextRoute);
+    if (window.location.pathname !== nextPath || window.location.search || window.location.hash) {
+      if (replace) window.history.replaceState(null, '', nextPath);
+      else window.history.pushState(null, '', nextPath);
+    }
+    if (nextRoute !== 'sign-in' && appliedInvitation.current !== undefined) {
+      appliedInvitation.current = undefined;
+      setInviteToken(undefined);
+    }
+    setDevPreview(undefined);
+    setRoute(nextRoute);
+  }, []);
 
   const refreshSession = useCallback(async (check: SessionCheck = 'foreground') => {
     const background = check === 'background';
@@ -197,16 +323,25 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
         if (background && current.status !== 'ready') return current;
         if (hasInvitation) return { ...current, status: 'locked' };
         if (session.authenticated) return { status: 'ready', workspaceId: session.workspaceId, senderName: session.senderName };
+        if (check === 'signed-out') return { status: 'signed-out' };
         return { ...current, status: current.workspaceId ? 'expired' : 'locked' };
       });
+      if (check === 'signed-out' && !session.authenticated && invitationFromUrl() === undefined) {
+        navigate('signed-out', true);
+      }
     } catch {
       if (!background && request === sessionRequest.current) setSession((current) => ({ ...current, status: 'failed' }));
     } finally {
       if (request === sessionRequest.current) sessionRequest.current = null;
     }
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
+    function syncLocation() {
+      setRoute(readRouteFromWindow());
+      setDevPreview(readDevPreviewOverride());
+    }
+
     function invitationChanged(event?: HashChangeEvent) {
       const token = invitationFromUrl();
       if (event && token === appliedInvitation.current) return;
@@ -234,6 +369,7 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
     channel?.addEventListener('message', broadcast);
     window.addEventListener('storage', storage);
     window.addEventListener('hashchange', invitationChanged);
+    window.addEventListener('popstate', syncLocation);
     invitationChanged();
     return () => {
       sessionRequest.current = null;
@@ -241,8 +377,16 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
       peers.current = null;
       window.removeEventListener('storage', storage);
       window.removeEventListener('hashchange', invitationChanged);
+      window.removeEventListener('popstate', syncLocation);
     };
   }, [refreshSession]);
+
+  useEffect(() => {
+    if (status !== 'ready') return;
+    if (route === 'sign-in' || route === 'signed-out') {
+      navigate('landing', true);
+    }
+  }, [navigate, route, status]);
 
   useEffect(() => {
     if (status !== 'ready') return;
@@ -266,9 +410,13 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
 
   const onSuccess = useCallback(({ workspaceId, senderName }: AuthenticatedWorkspaceSession) => {
     sessionRequest.current = null;
-    if (invitationFromUrl() !== undefined) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (invitationFromUrl() !== undefined || window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
     appliedInvitation.current = undefined;
     setInviteToken(undefined);
+    setForgotOnSignOut(false);
+    setRoute('landing');
     setSession({ status: 'ready', workspaceId, senderName });
     notifyPeers('signed-in');
   }, [notifyPeers]);
@@ -283,23 +431,82 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
     }
     sessionRequest.current = null;
     if (forgetAccount) forgetRememberedAccount();
+    setForgotOnSignOut(forgetAccount);
     googleIdentity()?.disableAutoSelect();
-    setSession({ status: 'locked' });
+    setSession({ status: 'signed-out' });
+    navigate('signed-out');
     notifyPeers('signed-out');
   }
 
+  const screen = devPreview ?? resolveAccessScreen({
+    status,
+    route,
+    hasInvite: inviteToken !== undefined,
+  });
+
+  useEffect(() => {
+    const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeMeta) themeMeta.content = screen === 'workspace' ? '#fffdfa' : '#171124';
+  }, [screen]);
+
   return (
     <>
-      {workspaceId && <div key={workspaceId} hidden={status !== 'ready'}>{children({
-        workspaceId, senderName, active: status === 'ready', locked: status !== 'ready' && status !== 'checking',
+      {workspaceId && <div key={workspaceId} hidden={screen !== 'workspace'}>{children({
+        workspaceId, senderName, active: screen === 'workspace', locked: status !== 'ready' && status !== 'checking',
         expire: () => setSession((current) => current.workspaceId === workspaceId && current.status === 'ready' ? { ...current, status: 'expired' } : current),
         hasRememberedAccount: () => Boolean(readRememberedAccount()),
         signOut,
       })}</div>}
-      {(status === 'locked' || status === 'expired') && <SignIn key={inviteToken} expired={status === 'expired'} inviteToken={inviteToken} onSuccess={onSuccess} />}
-      {status === 'checking' && <main className="wrap access-state"><Brand /><p role="status">Checking sign-in…</p></main>}
-      {status === 'failed' && <main className="wrap access-state"><Brand /><p role="alert">ResiBilis sign-in is unavailable.</p>
-        <button className="button secondary" type="button" onClick={() => { void refreshSession(); }}>Try again</button></main>}
+
+      {screen === 'landing' && (
+        <Suspense fallback={<main className="theater-screen access-state"><Brand /><p role="status">Loading ResiBilis…</p></main>}>
+          <LandingPage
+            isSignedIn={status === 'ready'}
+            onSignIn={() => navigate('sign-in')}
+            onReturnToWorkspace={() => navigate('landing')}
+          />
+        </Suspense>
+      )}
+
+      {screen === 'sign-in' && (
+        <SignIn
+          key={inviteToken}
+          expired={status === 'expired'}
+          inviteToken={inviteToken}
+          onSuccess={onSuccess}
+          onBackToLanding={() => navigate('landing')}
+        />
+      )}
+
+      {screen === 'signed-out' && (
+        <SignedOutScreen
+          forgotAccount={forgotOnSignOut}
+          onSignIn={() => navigate('sign-in')}
+          onBackToLanding={() => navigate('landing')}
+        />
+      )}
+
+      {screen === 'checking' && (
+        <main className="theater-screen access-state">
+          <Brand />
+          <p role="status">Checking sign-in…</p>
+        </main>
+      )}
+
+      {screen === 'failed' && (
+        <main className="theater-screen access-state">
+          <div className="signed-out-slip failed-slip">
+            <div className="signed-out-body">
+              <Brand />
+              <p role="alert" className="failed-copy">ResiBilis sign-in is currently unavailable.</p>
+            </div>
+            <div className="signed-out-actions">
+              <button className="button primary" type="button" onClick={() => { void refreshSession(); }}>Try again</button>
+              <button className="button secondary" type="button" onClick={() => navigate('welcome')}>View overview</button>
+            </div>
+          </div>
+        </main>
+      )}
     </>
   );
 }

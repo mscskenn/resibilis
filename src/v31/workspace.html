@@ -125,17 +125,20 @@
   </dialog>
   <dialog id="sign-out-dialog" class="modal sign-out-modal" aria-labelledby="sign-out-title" aria-describedby="sign-out-description">
     <form id="sign-out-form">
-      <header class="modal-head"><h2 id="sign-out-title">Sign out of ResiBilis?</h2></header>
+      <header class="modal-head">
+        <span class="modal-kicker">Confirm</span>
+        <h2 id="sign-out-title">Sign out of ResiBilis?</h2>
+      </header>
       <div class="modal-body">
-        <p id="sign-out-description">Unsaved receipt edits will be lost.</p>
+        <p id="sign-out-description">Any unsaved edits on the open receipt will be cleared. Issued PDFs stay safely in History.</p>
         <div class="access-option" id="sign-out-account-option" hidden>
           <input id="forget-google-account" type="checkbox" aria-describedby="forget-google-account-help">
-          <div><label for="forget-google-account">Forget saved Google account</label><small id="forget-google-account-help">Remove its email from this browser’s ResiBilis sign-in page.</small></div>
+          <div><label for="forget-google-account">Forget saved Google account</label><small id="forget-google-account-help">Remove its email hint from this browser’s ResiBilis sign-in page.</small></div>
         </div>
         <p id="sign-out-error" role="alert" hidden>Couldn’t sign out. Try again.</p>
       </div>
       <footer class="modal-foot">
-        <button type="button" id="cancel-sign-out" class="button secondary close" autofocus>Cancel</button>
+        <button type="button" id="cancel-sign-out" class="button secondary close" autofocus>Stay here</button>
         <button type="submit" id="confirm-sign-out" class="button primary">Sign out</button>
       </footer>
     </form>

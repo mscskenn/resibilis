@@ -1,0 +1,169 @@
+.receipt-stage-3d {
+  width: 100%;
+  height: clamp(360px, 44vw, 490px);
+  position: relative;
+  cursor: pointer;
+}
+
+.receipt-stage-3d.is-compact {
+  height: 360px;
+  cursor: default;
+}
+
+.receipt-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* WebGL Fallback Paper Stack */
+.fallback-stage {
+  perspective: 1100px;
+  width: 100%;
+  min-height: 340px;
+  display: grid;
+  place-items: center;
+  --tilt-x: 4deg;
+  --tilt-y: -10deg;
+}
+
+.fallback-stage.is-compact {
+  min-height: 300px;
+}
+
+.fallback-stack {
+  position: relative;
+  width: min(100%, 332px);
+  min-height: 296px;
+  transform-style: preserve-3d;
+}
+
+.fallback-sheet {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  text-align: left;
+  padding: 18px;
+  border-radius: 12px;
+  border: 1px solid #dfd9e4;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 24px 44px rgba(7, 4, 16, 0.42);
+  transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease;
+}
+
+.fallback-sheet.is-front {
+  z-index: 20;
+  opacity: 1;
+  transform: rotateY(var(--tilt-y)) rotateX(var(--tilt-x)) translateZ(22px);
+}
+
+.fallback-sheet.is-back {
+  z-index: 10;
+  opacity: 0.88;
+  transform: rotateY(calc(var(--tilt-y) - 6deg)) rotateX(calc(var(--tilt-x) + 3deg)) translate3d(34px, 20px, -22px) scale(0.95);
+}
+
+.fallback-sheet.is-shuffling-in {
+  z-index: 25;
+  opacity: 1;
+  transition-duration: 210ms;
+  transform: rotateY(calc(var(--tilt-y) + 6deg)) rotateX(calc(var(--tilt-x) - 2deg)) rotateZ(3.5deg) translate3d(74px, -10px, 14px) scale(0.98);
+}
+
+.fallback-sheet.is-shuffling-out {
+  z-index: 15;
+  opacity: 0.94;
+  transition-duration: 210ms;
+  transform: rotateY(calc(var(--tilt-y) - 5deg)) rotateX(calc(var(--tilt-x) + 2deg)) rotateZ(-2.5deg) translate3d(-32px, 10px, -6px) scale(0.96);
+}
+
+.fallback-sheet-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e7e1ee;
+}
+
+.fallback-sheet-head strong {
+  display: block;
+  font-size: 0.82rem;
+  letter-spacing: -0.02em;
+}
+
+.fallback-sheet-head span {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.fallback-badge {
+  align-self: flex-start;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--brand-wash);
+  color: var(--brand);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 750;
+  font-size: 0.74rem;
+}
+
+.fallback-rows {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.fallback-row {
+  display: grid;
+  grid-template-columns: 1.2fr 0.6fr 0.9fr 1fr;
+  font-size: 0.75rem;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #f7f5f9;
+}
+
+.fallback-cut {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 14px;
+  color: #968ca8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+}
+
+.fallback-cut span {
+  flex: 1;
+  border-top: 1px dashed #bfb5cf;
+}
+
+.fallback-foot,
+.fallback-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+  font-size: 0.76rem;
+}
+
+.fallback-total {
+  margin-top: 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--brand-wash);
+  color: var(--brand-strong);
+}
+
+@media (max-width: 960px) {
+  .receipt-stage-3d {
+    height: 360px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fallback-sheet {
+    transition: none;
+  }
+}
