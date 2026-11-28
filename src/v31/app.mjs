@@ -1660,6 +1660,12 @@ export function mountWorkspace(root, services) {
     setDownloading(false);
     q('pdf-pages').replaceChildren();
   });
+  const workspaceBrand = q('workspace-brand');
+  workspaceBrand?.addEventListener('click', (event) => {
+    if (!services.openOverview || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    services.openOverview();
+  });
   const signOut = q('workspace-sign-out');
   const signOutDialog = q('sign-out-dialog');
   const signOutForm = q('sign-out-form');

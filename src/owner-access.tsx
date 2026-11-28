@@ -280,7 +280,7 @@ type SessionChange = 'signed-in' | 'signed-out';
 type SessionCheck = 'foreground' | 'background' | 'signed-out';
 const sessionChannel = 'resibilis-session-change';
 
-export type WorkspaceAccess = { workspaceId: string; senderName?: string; active: boolean; locked: boolean; expire: () => void; hasRememberedAccount: () => boolean; signOut: (forgetAccount: boolean) => Promise<void> };
+export type WorkspaceAccess = { workspaceId: string; senderName?: string; active: boolean; locked: boolean; expire: () => void; hasRememberedAccount: () => boolean; openOverview: () => void; signOut: (forgetAccount: boolean) => Promise<void> };
 
 export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) => ReactNode }) {
   const [{ status, workspaceId, senderName }, setSession] = useState<SessionState>({ status: 'checking' });
@@ -455,6 +455,7 @@ export function OwnerAccess({ children }: { children: (access: WorkspaceAccess) 
         workspaceId, senderName, active: screen === 'workspace', locked: status !== 'ready' && status !== 'checking',
         expire: () => setSession((current) => current.workspaceId === workspaceId && current.status === 'ready' ? { ...current, status: 'expired' } : current),
         hasRememberedAccount: () => Boolean(readRememberedAccount()),
+        openOverview: () => navigate('welcome'),
         signOut,
       })}</div>}
 

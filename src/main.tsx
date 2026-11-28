@@ -32,6 +32,7 @@ function Workspace({ access }: { access: WorkspaceAccess }) {
         workspace.suspend();
       },
       hasRememberedAccount: () => latest.current.hasRememberedAccount(),
+      openOverview: () => latest.current.openOverview(),
       signOut: localDemo ? undefined : (forgetAccount) => latest.current.signOut(forgetAccount),
       prepare: prepareWorkspaceDraft,
       issue: async (draft, key) => {
