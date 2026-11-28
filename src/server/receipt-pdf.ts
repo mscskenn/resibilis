@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import fontkit from '@pdf-lib/fontkit';
 import { decodePDFRawStream, PDFDocument, PDFName, PDFRawStream, PrintScaling, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { counterReceiptPages, displayDate, formatMoney, formatQuantity, reviewDraft, type Details, type Draft, type ReceiptType } from '../receipts.ts';
+import { draftSiloedMetadata } from '../siloed.ts';
 
 export const receiptTemplateVersion = 'a4-v31';
 
@@ -286,6 +287,7 @@ export async function prepareReceiptPdf(draft: Draft): Promise<PreparedReceiptPd
   if (review.units.length > maxReceipts) throw new PdfLayoutError('items', `Print up to ${maxReceipts} receipts at a time.`);
 
   const type = draft.type;
+  const siloedMetadata = draftSiloedMetadata(draft, review);
   const [template, fontBytes] = await Promise.all([readFile(templates[type]), readFile(fontPath)]);
   const measurements = await PDFDocument.create();
   measurements.registerFontkit(fontkit);
@@ -295,14 +297,14 @@ export async function prepareReceiptPdf(draft: Draft): Promise<PreparedReceiptPd
     return {
       receiptCount: 1,
       pageCount: pages.length,
-      render: (numbers) => renderAdaptiveCounterPdf(template, fontBytes, pages, numbers),
+      render: (numbers) => renderAdaptiveCounterPdf(template, fontBytes, pages, numbers, siloedMetadata),
     };
   }
   const receipts = layoutReceipts(draft, review, font);
   return {
     receiptCount: receipts.length,
     pageCount: Math.ceil(receipts.length / receiptsPerSheet),
-    render: (numbers) => renderReceiptPdf(type, template, fontBytes, receipts, numbers),
+    render: (numbers) => renderReceiptPdf(type, template, fontBytes, receipts, numbers, siloedMetadata),
   };
 }
 
@@ -372,7 +374,7 @@ function drawAdaptiveCounterTable(page: PDFPage, groups: number[], footer: boole
   }
 }
 
-async function renderAdaptiveCounterPdf(template: Uint8Array, fontBytes: Uint8Array, pages: CounterPage[], numbers: readonly string[]) {
+async function renderAdaptiveCounterPdf(template: Uint8Array, fontBytes: Uint8Array, pages: CounterPage[], numbers: readonly string[], siloedMetadata: string) {
   const [assigned] = assignReceiptNumbers('counter', 1, numbers);
   const { pdf, font } = await receiptDocument('counter', assigned, fontBytes);
   pdf.setSubject(`ResiBilis Counter Rows v1:${JSON.stringify(pages.map(({ groups }) => groups))}`);
@@ -391,10 +393,11 @@ async function renderAdaptiveCounterPdf(template: Uint8Array, fontBytes: Uint8Ar
       page.drawText(value, { x, y: height - baseline, size, font, color: ink });
     }
   }
+  pdf.setKeywords([siloedMetadata]);
   return pdf.save();
 }
 
-async function renderReceiptPdf(type: ReceiptType, template: Uint8Array, fontBytes: Uint8Array, receipts: ReceiptContent[], numbers: readonly string[]) {
+async function renderReceiptPdf(type: ReceiptType, template: Uint8Array, fontBytes: Uint8Array, receipts: ReceiptContent[], numbers: readonly string[], siloedMetadata: string) {
   const assigned = assignReceiptNumbers(type, receipts.length, numbers);
   const { pdf, font } = await receiptDocument(type, assigned[0], fontBytes);
   const characters = new Set(font.getCharacterSet());
@@ -429,5 +432,6 @@ async function renderReceiptPdf(type: ReceiptType, template: Uint8Array, fontByt
       }
     }
   }
+  pdf.setKeywords([siloedMetadata]);
   return pdf.save();
 }

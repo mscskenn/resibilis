@@ -62,11 +62,12 @@ export function prepareWorkspaceDraft(type: ReceiptType, source: WorkspaceDraft,
     const items = allItems.filter(itemHasData);
     draft = { type, details, items: items.length ? items : allItems.slice(0, 1), singleReceipt: true };
   }
-  const invalid = Object.entries(reviewDraft(draft).issues)[0];
+  const errors = Object.entries(reviewDraft(draft).issues).map(([field, message]) => ({ field, message }));
   return {
     draft,
     targets,
-    error: invalid ? { field: invalid[0], message: invalid[1] } : undefined,
+    error: errors[0],
+    errors,
     revision: JSON.stringify(draft, (key, value) => key === 'id' ? undefined : value),
   };
 }

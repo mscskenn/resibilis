@@ -13,7 +13,7 @@ test('blank placeholder rows preserve a saved draft revision and API input', () 
     return next;
   };
   const blank = { description: '', size: '', cut: '', dr: '', quantity: '', price: '', amount: '' };
-  const row = { ...blank, description: 'T-shirt', cut: '007', quantity: '1', price: '10' };
+  const row = { ...blank, description: 'T-shirt', size: 'M', cut: '007', dr: '009', quantity: '1', price: '10' };
   const draft: WorkspaceDraft = {
     details: { to: 'CTG Garments', from: 'Joel Moscosa', date: '2026-11-24', receivedBy: '' },
     items: [row],
@@ -29,7 +29,18 @@ test('blank placeholder rows preserve a saved draft revision and API input', () 
   row.price = '-1';
   const invalid = prepareWorkspaceDraft('counter', draft, id);
   assert.ok(invalid.error);
+  assert.equal(invalid.errors.length, 1);
   assert.deepEqual(invalid.targets.get(invalid.error.field), { row: 1, field: 'price' });
+
+  row.cut = '';
+  row.dr = '';
+  const multipleInvalid = prepareWorkspaceDraft('counter', draft, id);
+  assert.equal(multipleInvalid.errors.length, 3);
+  assert.deepEqual(multipleInvalid.errors.map(({ field }) => multipleInvalid.targets.get(field)), [
+    { row: 1, field: 'cut' },
+    { row: 1, field: 'dr' },
+    { row: 1, field: 'price' },
+  ]);
 });
 
 test('keeps Counter sizes with their item and ignores blank size placeholders', () => {

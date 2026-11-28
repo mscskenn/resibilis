@@ -1,4 +1,6 @@
 import { counterReceiptPages, maxCounterProducts } from '../receipts.ts';
+import { buildSiloedMetadata, draftSiloedMetadata } from '../siloed.ts';
+import { bindSiloedShareButton, canSharePdfFiles, ensurePdfFileName, sharePdfToSiloed } from '../siloed-share.ts';
 import { catalogProduct, catalogSize, catalogSizes, closeProductMenu, destroyProductMenu, fungCompany, productControl } from './catalog.mjs';
 import {
   activeReceipts, amountFor, clean, counterSizeFields, counterSizeHasData, counterSizeLimit, counterSizeLines,
@@ -27,9 +29,11 @@ export function mountWorkspace(root, services) {
     history:'<path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6m3-5v5l3 2"/>',
     filter:'<path d="M4 7h16M7 12h10m-7 5h4"/>',
     external:'<path d="M14 4h6v6m0-6-9 9m7 0v7H4V6h7"/>',
+    share:'<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4m0-11-6.8 4"/>',
     download:'<path d="M12 3v13m-4-4 4 4 4-4M4 17v4h16v-4"/>',
     preview:'<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>',
     close:'<path d="m6 6 12 12M18 6 6 18"/>',
+    alert:'<circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/>',
     trash:'<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>'
   };
   function addIcon(node,name) {
@@ -117,7 +121,7 @@ export function mountWorkspace(root, services) {
       const label=element('label');
       label.dataset.field=key;
       const caption=element('span',fieldLabel(key)+':','field-caption');
-      if (key==='receivedBy') caption.append(element('small','Optional','mobile-only'));
+      if (key==='receivedBy') caption.append(element('small','Optional'));
       label.append(caption);
       const value=key==='receiptNo'?receiptNumbers(current()):current().details[key];
       const input=key==='to'?element('select'):createField(key,value);
@@ -207,13 +211,14 @@ export function mountWorkspace(root, services) {
   }
   function updateProductSize(select,sizes,row) {
     if (sizes.length) row.size=catalogSize(sizes,row.size);
-    select.removeAttribute('aria-invalid');
-    select.removeAttribute('aria-describedby');
+    clearFieldError(select);
     setSizeOptions(select,sizes,row.size);
   }
   function counterLine(item, sizeIndex) {
     return sizeIndex ? item.sizes[sizeIndex - 1] : item;
   }
+  const requiredDeliveryFields = new Set(['stock', 'cut', 'dr', 'size', 'quantity', 'sack']);
+  const requiredCounterFields = new Set(['description', 'size', 'cut', 'dr', 'quantity', 'price']);
   function cellInput(key,index,sizeIndex=0) {
     const item=current().items[index];
     const row=counterLine(item,sizeIndex);
@@ -221,6 +226,7 @@ export function mountWorkspace(root, services) {
     input.dataset.cell=key;
     input.dataset.row=index;
     if (sizeIndex) input.dataset.counterSize=sizeIndex;
+    if (requiredCounterFields.has(key)) input.required=true;
     input.enterKeyHint=mobile.matches && mode==='cards' && key===types[type].columns.at(-1)?'done':'next';
     input.setAttribute('aria-label',`${labels[key]}, row ${index+1}${sizeIndex ? `, size ${sizeIndex+1}` : ''}`);
     if (key==='amount' && !clean(row.amount) && amountFor(row)) input.placeholder=amountFor(row);
@@ -230,8 +236,11 @@ export function mountWorkspace(root, services) {
     const input=cellInput(key,index,sizeIndex);
     return key==='description' && usesProductCatalog()?productControl(input,labels[key]):input;
   }
-  function itemField(labelText,control,id,wide=false) {
-    const label=element('label',labelText,wide?'wide':'');
+  function itemField(labelText,control,id,wide=false,optional=false) {
+    const label=element('label',undefined,wide?'wide':'');
+    const caption=element('span',labelText,'field-caption');
+    if (optional) caption.append(element('small','Optional'));
+    label.append(caption);
     if (control.matches('input,select')) {
       label.append(control);
       return label;
@@ -301,7 +310,7 @@ export function mountWorkspace(root, services) {
     const grouped=Boolean(row.sizes?.length);
     for (const key of columns) {
       if (grouped && counterSizeFields.includes(key)) continue;
-      cells.append(itemField(labels[key],itemControl(key,index),`item-${key}-${index}`,key===types[type].titleKey));
+      cells.append(itemField(labels[key],itemControl(key,index),`item-${key}-${index}`,key===types[type].titleKey,key==='amount'));
     }
     card.append(cells);
     for (let sizeIndex=0; grouped && sizeIndex<=row.sizes.length; sizeIndex++) {
@@ -316,7 +325,7 @@ export function mountWorkspace(root, services) {
       summary.append(heading);
       const fields=element('div',undefined,'row-card-inputs');
       for (const key of counterSizeFields) {
-        fields.append(itemField(labels[key],itemControl(key,index,sizeIndex),`item-${index}-size-${sizeIndex}-${key}`));
+        fields.append(itemField(labels[key],itemControl(key,index,sizeIndex),`item-${index}-size-${sizeIndex}-${key}`,false,key==='amount'));
       }
       const body=element('div',undefined,'counter-size-body');
       body.append(fields,counterSizeButton(row,index,'remove',sizeIndex));
@@ -340,8 +349,9 @@ export function mountWorkspace(root, services) {
     input.dataset.stockGroup=group;
     input.dataset.stockField=key;
     if (sizeIndex!==undefined) input.dataset.sizeIndex=sizeIndex;
+    if (requiredDeliveryFields.has(key)) input.required=true;
     const control=key==='stock' && usesProductCatalog()?productControl(input,labels[key]):input;
-    return itemField(labels[key]+':',control,`stock-${group}`,key==='stock');
+    return itemField(labels[key]+':',control,`stock-${group}`,key==='stock',key==='unfinished');
   }
   const sizeTitle=(row,index)=>clean(row.size)?`Size ${row.size}`:`Size ${index+1}`;
   const stockTitle=(receipt,index)=>`Stock ${index+1}`+(clean(receipt.stock)?` · ${clean(receipt.stock)}`:'');
@@ -615,9 +625,55 @@ export function mountWorkspace(root, services) {
       q(target.heading).focus({preventScroll:true});
     }
   }
-  root.querySelectorAll('[data-go-step]').forEach(button=>button.addEventListener('click',()=>goToStep(Number(button.dataset.goStep))));
+  function preferredValidationMessage(kind, draft, field, message) {
+    const rows = activeReceipts(kind, draft.items);
+    return field === 'company' ? 'Select a company for this receipt.' :
+      field === 'date' && !draft.details.date ? 'Choose a date for this receipt.' :
+      !rows.length && field !== 'date' ? (kind === 'delivery' ? 'Add at least one stock to create a receipt.' : 'Add at least one item to create a receipt.') : message;
+  }
+  function canAdvanceToStep(targetStep) {
+    if (!mobile.matches || targetStep <= step) return true;
+    const draft = current();
+    const kind = type;
+    const prepared = services.prepare(kind, draft, rowId);
+    const errors = prepared.errors ?? (prepared.error ? [prepared.error] : []);
+    if (!errors.length) return true;
+    const detailKeys = new Set(['company', 'from', 'date']);
+    const detailErrors = errors
+      .filter(({field}) => detailKeys.has(field))
+      .map(({field, message}) => ({
+        field,
+        message: preferredValidationMessage(kind, draft, field, message),
+        target: prepared.targets.get(field),
+      }));
+    if (detailErrors.length) {
+      showFieldErrors(detailErrors);
+      return false;
+    }
+    if (targetStep >= 2) {
+      const itemErrors = errors
+        .filter(({field}) => !detailKeys.has(field))
+        .map(({field, message}) => ({
+          field,
+          message: preferredValidationMessage(kind, draft, field, message),
+          target: prepared.targets.get(field),
+        }));
+      if (itemErrors.length) {
+        showFieldErrors(itemErrors);
+        return false;
+      }
+    }
+    return true;
+  }
+  root.querySelectorAll('[data-go-step]').forEach(button=>button.addEventListener('click',()=>{
+    const targetStep = Number(button.dataset.goStep);
+    if (canAdvanceToStep(targetStep)) goToStep(targetStep);
+  }));
   q('mobile-back').addEventListener('click',()=>goToStep(step-1));
-  q('mobile-next').addEventListener('click',()=>step===2?showPDF():goToStep(step+1));
+  q('mobile-next').addEventListener('click',()=>{
+    if (step===2) showPDF();
+    else if (canAdvanceToStep(step+1)) goToStep(step+1);
+  });
   mobile.addEventListener('change',()=>{
     mode=defaultMode();
     renderItems();
@@ -643,9 +699,7 @@ export function mountWorkspace(root, services) {
       status();
     }
     if (event.target.hasAttribute('aria-invalid') && event.target.value) {
-      event.target.removeAttribute('aria-invalid');
-      event.target.removeAttribute('aria-describedby');
-      status();
+      clearFieldError(event.target);
     }
   }
   q('details-fields').addEventListener('input',updateDetail);
@@ -705,9 +759,7 @@ export function mountWorkspace(root, services) {
       }
       updateStockTotal(card.querySelector('.stock-quantity'),receipt);
       if (event.target.hasAttribute('aria-invalid')) {
-        event.target.removeAttribute('aria-invalid');
-        event.target.removeAttribute('aria-describedby');
-        status();
+        clearFieldError(event.target);
       }
       updateSummary();
       return;
@@ -731,9 +783,7 @@ export function mountWorkspace(root, services) {
     const title=event.target.closest('details[data-item]')?.querySelector('.row-card-summary');
     if (title) title.textContent=itemTitle(item,Number(row));
     if (event.target.getAttribute('aria-invalid')==='true') {
-      event.target.removeAttribute('aria-invalid');
-      event.target.removeAttribute('aria-describedby');
-      status();
+      clearFieldError(event.target);
     }
     const selector=counterSize ? `[data-counter-size="${counterSize}"]` : ':not([data-counter-size])';
     const amount=q('item-editor').querySelector(`[data-row="${row}"][data-cell="amount"]${selector}`);
@@ -1122,8 +1172,10 @@ export function mountWorkspace(root, services) {
     open.href = services.pdfUrl(entry.id);
     open.target = '_blank';
     open.rel = 'noopener';
-    const download = element('button', 'Download', 'button secondary');
+    const download = element('button', undefined, 'button secondary');
     download.type = 'button';
+    addIcon(download, 'download');
+    download.append('Download');
     download.addEventListener('click', async () => {
       const {signal} = historyActions;
       download.disabled = true;
@@ -1141,6 +1193,56 @@ export function mountWorkspace(root, services) {
       }
     });
     actions.append(open, download);
+    if (canSharePdfFiles()) {
+      const share = element('button', undefined, 'button secondary');
+      share.type = 'button';
+      share.dataset.shareSiloed = '';
+      addIcon(share, 'share');
+      const spinner = element('span', undefined, 'download-spinner');
+      spinner.setAttribute('aria-hidden', 'true');
+      const shareLabel = element('span', 'Import to Siloed');
+      share.append(spinner, shareLabel);
+      share.addEventListener('click', async () => {
+        const {signal} = historyActions;
+        share.disabled = true;
+        share.toggleAttribute('data-downloading', true);
+        shareLabel.textContent = 'Downloading…';
+        try {
+          const [blob] = await Promise.all([
+            services.pdf(entry.id, signal),
+            new Promise(resolve => setTimeout(resolve, minimumDownloadFeedbackMs)),
+          ]);
+          if (signal.aborted) return;
+          const fileName = ensurePdfFileName(entry.filename);
+          downloadFile(blob, fileName);
+          const outcome = await sharePdfToSiloed({
+            pdfBlob: blob,
+            fileName,
+            metadata: buildSiloedMetadata({
+              source: entry.company,
+              date: entry.receiptDate,
+              category: 'receipt',
+            }),
+            fallbackDownload: () => {},
+          });
+          if (!signal.aborted && outcome === 'shared') {
+            q('history-status').textContent = sharedConfirmationMessage;
+          }
+        } catch (error) {
+          if (!signal.aborted) {
+            q('history-status').textContent = 'Couldn’t share the PDF. Try again.';
+            if (error.status === 401) services.expire();
+          }
+        } finally {
+          if (!signal.aborted) {
+            share.disabled = false;
+            share.toggleAttribute('data-downloading', false);
+            shareLabel.textContent = 'Import to Siloed';
+          }
+        }
+      });
+      actions.append(share);
+    }
     item.append(summary, actions);
     return item;
   }
@@ -1210,7 +1312,7 @@ export function mountWorkspace(root, services) {
     if (historyDialog.open) return;
     historyLoad?.abort();
     historyActions?.abort();
-    if (!lifetime.signal.aborted) historyTrigger?.focus({preventScroll:true});
+    if (!lifetime.signal.aborted && confirmation.hidden) historyTrigger?.focus({preventScroll:true});
   });
 
   const operations = new WeakMap();
@@ -1218,37 +1320,119 @@ export function mountWorkspace(root, services) {
   const pdfDialog = q('pdf-dialog');
   const download = q('download-pdf');
   const downloadLabel = q('download-pdf-label');
+  const shareSiloed = q('share-siloed-pdf');
+  const shareSiloedLabel = q('share-siloed-pdf-label');
   const minimumDownloadFeedbackMs = 600;
   let previewRequest;
   function setDownloading(pending) {
     download.disabled = pending;
     download.toggleAttribute('data-downloading', pending);
     downloadLabel.textContent = pending ? 'Downloading…' : 'Download PDF';
+    if (pending) shareSiloed.disabled = true;
+    else if (pdfDialog.open && shareSiloed.onclick) shareSiloed.disabled = false;
+  }
+  function setSharing(pending) {
+    shareSiloed.toggleAttribute('data-downloading', pending);
+    shareSiloedLabel.textContent = pending ? 'Downloading…' : 'Import to Siloed';
+    if (pending) download.disabled = true;
+    else if (pdfDialog.open && download.onclick) download.disabled = false;
   }
   function rowId(row) {
     if (!rowIds.has(row)) rowIds.set(row, crypto.randomUUID());
     return rowIds.get(row);
   }
 
-  function showFieldError(message, target) {
-    let input;
-    if (!target) {
-      if (mobile.matches) goToStep(1);
-      input = focusCell(0);
-    } else if ('header' in target) {
-      if (mobile.matches) goToStep(0);
-      input = q('details-fields').querySelector('[data-header="' + target.header + '"]');
-    } else {
-      if (mobile.matches) goToStep(1);
-      input = 'group' in target ? focusDeliveryField(target.group, target.field, target.size) : focusCell(target.row, target.field, target.size);
+  function fieldContainer(input) {
+    return input.closest('.catalog-field') || input.closest('label');
+  }
+
+  function clearFieldError(input) {
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+    fieldContainer(input)?.querySelector('.field-error-text')?.remove();
+    if (!editor.querySelector('[aria-invalid="true"]') && q('status').dataset.kind === 'error') {
+      status();
     }
-    status(message, 'error');
-    if (input) {
-      input.setAttribute('aria-invalid', 'true');
+  }
+
+  function clearAllFieldErrors() {
+    for (const invalid of editor.querySelectorAll('[aria-invalid="true"]')) {
+      invalid.removeAttribute('aria-invalid');
+      invalid.removeAttribute('aria-describedby');
+    }
+    for (const note of editor.querySelectorAll('.field-error-text')) note.remove();
+  }
+
+  function attachInlineError(input, message, errorId) {
+    input.setAttribute('aria-invalid', 'true');
+    if (input.closest('.data-grid')) {
       input.setAttribute('aria-describedby', 'status');
-      input.focus();
-      input.scrollIntoView({block:'nearest'});
+      return;
     }
+    const container = fieldContainer(input);
+    if (!container) {
+      input.setAttribute('aria-describedby', 'status');
+      return;
+    }
+    container.querySelector('.field-error-text')?.remove();
+    const note = element('p', undefined, 'field-error-text');
+    note.id = errorId;
+    note.setAttribute('role', 'alert');
+    addIcon(note, 'alert');
+    note.append(element('span', message));
+    container.append(note);
+    input.setAttribute('aria-describedby', errorId);
+  }
+
+  function findTargetInput(target) {
+    if (!target) return q('item-editor').querySelector('[data-stock-group="0"][data-stock-field], [data-row="0"][data-cell]');
+    if ('header' in target) return q('details-fields').querySelector('[data-header="' + target.header + '"]');
+    if ('group' in target) {
+      const row = target.size === undefined ? '' : `[data-size-index="${target.size}"]`;
+      return q('item-editor').querySelector(`[data-stock-group="${target.group}"][data-stock-field="${target.field}"]${row}`);
+    }
+    const size = target.size ? `[data-counter-size="${target.size}"]` : ':not([data-counter-size])';
+    return q('item-editor').querySelector(`[data-row="${target.row}"][data-cell="${target.field}"]${size}`);
+  }
+
+  function showFieldErrors(entries) {
+    if (!entries.length) return;
+    clearAllFieldErrors();
+    const [first] = entries;
+    let firstInput;
+    if (!first.target) {
+      if (mobile.matches) goToStep(1, {focus:false, keepStatus:true});
+      firstInput = focusCell(0);
+    } else if ('header' in first.target) {
+      if (mobile.matches) goToStep(0, {focus:false, keepStatus:true});
+      firstInput = q('details-fields').querySelector('[data-header="' + first.target.header + '"]');
+    } else {
+      if (mobile.matches) goToStep(1, {focus:false, keepStatus:true});
+      firstInput = 'group' in first.target
+        ? focusDeliveryField(first.target.group, first.target.field, first.target.size)
+        : focusCell(first.target.row, first.target.field, first.target.size);
+    }
+
+    let highlightedCount = 0;
+    for (const [index, entry] of entries.entries()) {
+      const input = index === 0 ? firstInput : findTargetInput(entry.target);
+      if (!input) continue;
+      attachInlineError(input, entry.message, `field-error-${entry.field || index}`);
+      highlightedCount += 1;
+    }
+
+    const bannerMessage = entries.length > 1 && highlightedCount > 1
+      ? `Complete the ${entries.length} highlighted fields to continue.`
+      : first.message;
+    status(bannerMessage, 'error');
+    if (firstInput) {
+      firstInput.focus();
+      firstInput.scrollIntoView({block:'nearest'});
+    }
+  }
+
+  function showFieldError(message, target) {
+    showFieldErrors([{ field: 'single', message, target }]);
   }
 
   function assignedNumbers(draft, kind) {
@@ -1258,7 +1442,23 @@ export function mountWorkspace(root, services) {
     return revisions.get(currentRevision)?.export?.receiptNumbers;
   }
 
+  const confirmationMessage = q('confirmation-message');
+  const defaultConfirmationMessage = 'Your PDF download has started. You can find the saved copy in History.';
+  const sharedConfirmationMessage = 'Shared PDF to Siloed · Saved in History';
+  let activeConfirmationId = null;
+
+  function nextPaintFrame() {
+    if (typeof requestAnimationFrame !== 'function') return Promise.resolve();
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }
+
+  function markConfirmationShared(entryId) {
+    if (lifetime.signal.aborted || confirmation.hidden || activeConfirmationId !== entryId) return;
+    confirmationMessage.textContent = sharedConfirmationMessage;
+  }
+
   function showConfirmation(entry) {
+    activeConfirmationId = entry.id;
     const numbers = entry.receiptNumbers;
     const name = types[entry.type].name;
     const title = q('confirmation-title');
@@ -1266,12 +1466,13 @@ export function mountWorkspace(root, services) {
     q('confirmation-reference').textContent = numbers.length === 1
       ? `${name} ${numbers[0]}`
       : `${numbers.length} ${name}s · ${numbers[0]}–${numbers.at(-1)}`;
+    confirmationMessage.textContent = defaultConfirmationMessage;
     const link = q('download-again');
     link.href = services.pdfUrl(entry.id, true);
     link.download = entry.filename;
     editor.hidden = true;
     confirmation.hidden = false;
-    pdfDialog.close();
+    if (pdfDialog.open) pdfDialog.close();
     window.scrollTo(0, 0);
     title.focus({preventScroll:true});
   }
@@ -1282,12 +1483,13 @@ export function mountWorkspace(root, services) {
     const kind = type;
     const rows = activeReceipts(kind, draft.items);
     const prepared = services.prepare(kind, draft, rowId);
-    if (prepared.error) {
-      const {field, message} = prepared.error;
-      const preferred = field === 'company' ? 'Select a company for this receipt.' :
-        field === 'date' && !draft.details.date ? 'Choose a date for this receipt.' :
-        !rows.length && field !== 'date' ? (kind === 'delivery' ? 'Add at least one stock to create a receipt.' : 'Add at least one item to create a receipt.') : message;
-      showFieldError(preferred, prepared.targets.get(field));
+    const errors = prepared.errors ?? (prepared.error ? [prepared.error] : []);
+    if (errors.length) {
+      showFieldErrors(errors.map(({field, message}) => ({
+        field,
+        message: preferredValidationMessage(kind, draft, field, message),
+        target: prepared.targets.get(field),
+      })));
       return;
     }
 
@@ -1318,6 +1520,10 @@ export function mountWorkspace(root, services) {
     openPdf.removeAttribute('href');
     openPdf.setAttribute('aria-disabled', 'true');
     download.disabled = true;
+    shareSiloed.hidden = !canSharePdfFiles();
+    shareSiloed.disabled = true;
+    shareSiloed.onclick = null;
+    setSharing(false);
     pdfDialog.showModal();
 
     async function saveAndPreview() {
@@ -1353,15 +1559,50 @@ export function mountWorkspace(root, services) {
       openPdf.href = services.pdfUrl(entry.id);
       openPdf.removeAttribute('aria-disabled');
       let pdfFile;
+      let loadedPdfBlob;
       function getPdfFile() {
-        pdfFile ??= services.pdf(entry.id, request.signal).catch(error => {
+        pdfFile ??= services.pdf(entry.id, request.signal).then(blob => {
+          loadedPdfBlob = blob;
+          return blob;
+        }).catch(error => {
           pdfFile = undefined;
+          loadedPdfBlob = undefined;
           throw error;
         });
         return pdfFile;
       }
 
       let downloadAttempted = false;
+      const siloedMetadata = draftSiloedMetadata(prepared.draft);
+      bindSiloedShareButton({
+        button: shareSiloed,
+        async getPdfBlob() {
+          statusNode.textContent = 'Preparing PDF download…';
+          const [blob] = await Promise.all([
+            loadedPdfBlob ?? getPdfFile(),
+            new Promise(resolve => setTimeout(resolve, minimumDownloadFeedbackMs)),
+          ]);
+          return blob;
+        },
+        fileName: entry.filename,
+        metadata: siloedMetadata,
+        fallbackDownload: () => {},
+        isCurrent,
+        async beforeShare(file, blob) {
+          downloadAttempted = true;
+          downloadFile(blob, file.name);
+          showConfirmation(entry);
+          await nextPaintFrame();
+        },
+        onPendingChange: setSharing,
+        onOutcome(outcome) {
+          if (outcome === 'shared') markConfirmationShared(entry.id);
+        },
+        onError(error) {
+          if (error?.status === 401) { services.expire(); return; }
+          statusNode.textContent = 'Couldn’t prepare the PDF to share. The receipt is saved in History. Try again.';
+        },
+      });
       download.disabled = false;
       download.onclick = async () => {
         if (!isCurrent()) return;
@@ -1413,6 +1654,9 @@ export function mountWorkspace(root, services) {
     previewRequest = undefined;
     q('retry-history').onclick = null;
     download.onclick = null;
+    shareSiloed.onclick = null;
+    shareSiloed.disabled = true;
+    setSharing(false);
     setDownloading(false);
     q('pdf-pages').replaceChildren();
   });

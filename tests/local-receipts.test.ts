@@ -60,8 +60,8 @@ test('the loopback Vite app issues receipts into its own empty workspace', async
 
     const draft = createDraft('delivery');
     draft.details.company = 'CTG Garments';
-    draft.stocks[0].stock = '00042';
-    Object.assign(draft.stocks[0].sizes[0], { size: 'M', quantity: '10' });
+    Object.assign(draft.stocks[0], { stock: '00042', c: '00123', dr: '00456' });
+    Object.assign(draft.stocks[0].sizes[0], { size: 'M', quantity: '10', sacks: '2' });
     const issue = {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },

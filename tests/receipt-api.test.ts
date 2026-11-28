@@ -30,8 +30,8 @@ test('admits verified Google accounts with private workspaces and honors existin
     const draft = createDraft('delivery');
     draft.details.company = 'CTG Garments';
     draft.details.date = '2026-11-20';
-    Object.assign(draft.stocks[0], { stock: '00042' });
-    Object.assign(draft.stocks[0].sizes[0], { size: 'M', quantity: '10' });
+    Object.assign(draft.stocks[0], { stock: '00042', c: '00123', dr: '00456' });
+    Object.assign(draft.stocks[0].sizes[0], { size: 'M', quantity: '10', sacks: '2' });
 
     assert.equal((await send('receipts')).status, 401);
     assert.equal((await send('receipts', 'POST', { draft, issueKey: key })).status, 401);
@@ -144,7 +144,7 @@ test('admits verified Google accounts with private workspaces and honors existin
     counter.details.company = 'CTG Garments';
     counter.details.date = '2026-11-21';
     const sizes = [{ id: randomUUID(), size: 'L', quantity: '2', price: '-1', amount: '' }];
-    Object.assign(counter.items[0], { description: 'Polo', size: 'M', sizes });
+    Object.assign(counter.items[0], { description: 'Polo', size: 'M', c: '00123', dr: '00456', quantity: '1', price: '2', sizes });
     const issueCounter = () => send('receipts', 'POST', { draft: counter, issueKey: randomUUID() }, cookie, origin, firstWorkspace);
     const invalidSize = await issueCounter();
     assert.equal(invalidSize.status, 422);

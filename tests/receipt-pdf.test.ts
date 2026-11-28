@@ -22,7 +22,7 @@ function sampleCounter(count: number) {
   const draft = createDraft('counter', new Date(2026, 10, 23));
   draft.details.company = 'CTG Garments';
   draft.items = Array.from({ length: count }, (_, index) => ({
-    ...createItem(), description: `Sample Counter item ${index + 1}`, size: 'XL', c: '00221',
+    ...createItem(), description: `Sample Counter item ${index + 1}`, size: 'XL', c: '00221', dr: '004567',
     quantity: '12', price: '35.00', amount: '419.00',
   }));
   return draft;
@@ -49,7 +49,7 @@ test('one adaptive Counter table shows only the reviewed rows under a single num
   const draft = sampleCounter(3);
   draft.singleReceipt = true;
   draft.items[0].sizes = [{ id: 'small', size: 'S', quantity: '3', price: '2.50', amount: '' }];
-  Object.assign(draft.items[2], { size: '', quantity: '', price: '', amount: '' });
+  Object.assign(draft.items[2], { size: 'M', quantity: '0', price: '0', amount: '' });
   draft.details.receivedBy = 'María Peña';
 
   const prepared = await prepareReceiptPdf(draft);
@@ -245,7 +245,7 @@ test('the receipt values embed the complete font from the pinned v31 design', as
 test('an eighth size row is rejected during preparation with the stock field identified', async () => {
   const draft = sampleDelivery();
   const stock = draft.stocks[0];
-  stock.sizes.push(...Array.from({ length: 6 }, () => ({ ...createSize(), size: 'XL', quantity: '1' })));
+  stock.sizes.push(...Array.from({ length: 6 }, () => ({ ...createSize(), size: 'XL', quantity: '1', sacks: '1' })));
   await assert.rejects(prepareReceiptPdf(draft), (error: unknown) => {
     assert.ok(error instanceof PdfLayoutError);
     assert.equal(error.field, `stock-${stock.id}-stock`);
@@ -279,4 +279,46 @@ test('editing the original draft after preparation cannot change the prepared re
   assert.equal(prepared.receiptCount, 2);
   const doc = await PDFDocument.load(await prepared.render(['C041', 'C042']));
   assert.equal(doc.getPageCount(), 1);
+});
+
+test('generated PDFs embed siloed:v1 metadata in /Keywords across Delivery, adaptive Counter, and two-up Counter receipts', async () => {
+  const delivery = sampleDelivery();
+  delivery.details.company = 'Fung’s Garments';
+  delivery.stocks[0].stock = 'A5 Kids Body Basic T-Shirt White';
+  delivery.stocks[0].sizes = [{ ...createSize(), size: '#8', quantity: '12', sacks: '1', unfinished: '0' }];
+  const deliveryBytes = await (await prepareReceiptPdf(delivery)).render(['D101']);
+  const deliveryDoc = await PDFDocument.load(deliveryBytes);
+  assert.equal(
+    deliveryDoc.getKeywords(),
+    'siloed:v1 {"source":"Fung’s Garments","date":"2026-11-23","category":"receipt"}',
+  );
+
+  const adaptive = sampleCounter(2);
+  adaptive.singleReceipt = true;
+  adaptive.items[0].sizes = [{ id: 'extra', size: 'S', quantity: '2', price: '10.00', amount: '' }];
+  const adaptiveBytes = await (await prepareReceiptPdf(adaptive)).render(['C101']);
+  const adaptiveDoc = await PDFDocument.load(adaptiveBytes);
+  assert.equal(
+    adaptiveDoc.getKeywords(),
+    'siloed:v1 {"source":"CTG Garments","date":"2026-11-23","total":"858.00","category":"receipt"}',
+  );
+
+  const twoUp = sampleCounter(2);
+  const twoUpBytes = await (await prepareReceiptPdf(twoUp)).render(['C102', 'C103']);
+  const twoUpDoc = await PDFDocument.load(twoUpBytes);
+  assert.equal(
+    twoUpDoc.getKeywords(),
+    'siloed:v1 {"source":"CTG Garments","date":"2026-11-23","total":"838.00","category":"receipt"}',
+  );
+
+  const calculatedCounter = createDraft('counter', new Date(2026, 10, 23));
+  calculatedCounter.details.company = 'CTG Garments';
+  calculatedCounter.singleReceipt = true;
+  Object.assign(calculatedCounter.items[0], { description: 'Auto calculated item', size: 'M', c: '001', dr: '002', quantity: '3', price: '25.00', amount: '' });
+  const calculatedBytes = await (await prepareReceiptPdf(calculatedCounter)).render(['C104']);
+  const calculatedDoc = await PDFDocument.load(calculatedBytes);
+  assert.equal(
+    calculatedDoc.getKeywords(),
+    'siloed:v1 {"source":"CTG Garments","date":"2026-11-23","total":"75.00","category":"receipt"}',
+  );
 });

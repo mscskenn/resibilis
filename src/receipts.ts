@@ -200,15 +200,35 @@ function validateCatalogSize(size: string, product: string | undefined, key: str
 function deliveryReview(draft: DeliveryDraft, issues: Issues) {
   const catalog = isFungCompany(draft.details.company);
   const units = draft.stocks.filter(stockHasData).map((entry) => {
+    const stockPrefix = `stock-${entry.id}`;
     const product = catalog ? catalogProduct(entry.stock) : undefined;
-    if (catalog && !product) issues[`stock-${entry.id}-stock`] = 'Choose a Fung’s Garments product for Stock#.';
+    if (catalog && !product) issues[`${stockPrefix}-stock`] = 'Choose a Fung’s Garments product for Stock#.';
+    else if (!catalog && !entry.stock.trim()) issues[`${stockPrefix}-stock`] = 'Enter Stock#.';
+    if (!entry.c.trim()) issues[`${stockPrefix}-c`] = 'Enter C#.';
+    if (!entry.dr.trim()) issues[`${stockPrefix}-dr`] = 'Enter DR#.';
     let quantityTotal = 0n;
-    const sizes = entry.sizes.filter(sizeHasData).map((row) => {
+    const populatedSizes = entry.sizes.filter(sizeHasData);
+    const sizesToReview = populatedSizes.length ? populatedSizes : entry.sizes.slice(0, 1);
+    const sizes = sizesToReview.map((row) => {
       const prefix = `size-${row.id}`;
-      quantityTotal += validateQuantity(row.quantity, `${prefix}-quantity`, issues);
-      if (row.sacks.trim() && parseReceiptDecimal(row.sacks, 0) === undefined) issues[`${prefix}-sacks`] = 'Enter a whole number or leave blank.';
+      let size = row.size;
+      if (!row.size.trim()) {
+        issues[`${prefix}-size`] = catalog ? 'Choose a size from the list for this product.' : 'Enter a size.';
+      } else {
+        size = validateCatalogSize(row.size, product, `${prefix}-size`, issues);
+      }
+      if (!row.quantity.trim()) {
+        issues[`${prefix}-quantity`] = 'Enter a quantity.';
+      } else {
+        quantityTotal += validateQuantity(row.quantity, `${prefix}-quantity`, issues);
+      }
+      if (!row.sacks.trim()) {
+        issues[`${prefix}-sacks`] = 'Enter No. of Sacks.';
+      } else if (parseReceiptDecimal(row.sacks, 0) === undefined) {
+        issues[`${prefix}-sacks`] = 'Enter a whole number for No. of Sacks.';
+      }
       if (row.unfinished.trim() && parseReceiptDecimal(row.unfinished, 0) === undefined) issues[`${prefix}-unfinished`] = 'Enter a whole number or leave blank.';
-      return { ...row, size: validateCatalogSize(row.size, product, `${prefix}-size`, issues) };
+      return { ...row, size };
     });
     const stock = { ...entry, stock: product ?? entry.stock };
     return { stock, sizes, quantityTotal };
@@ -217,10 +237,23 @@ function deliveryReview(draft: DeliveryDraft, issues: Issues) {
   return { type: draft.type, issues, units };
 }
 
-function reviewCounterSize(row: CounterSizeRow, product: string | undefined, fieldPrefix: string, issues: Issues) {
-  const size = validateCatalogSize(row.size, product, `${fieldPrefix}-size`, issues);
-  validateQuantity(row.quantity, `${fieldPrefix}-quantity`, issues);
-  if (row.price.trim() && parseReceiptDecimal(row.price, 2) === undefined) issues[`${fieldPrefix}-price`] = 'Enter a non-negative price with up to two decimals.';
+function reviewCounterSize(row: CounterSizeRow, product: string | undefined, catalog: boolean, fieldPrefix: string, issues: Issues) {
+  let size = row.size;
+  if (!row.size.trim()) {
+    issues[`${fieldPrefix}-size`] = catalog ? 'Choose a size from the list for this product.' : 'Enter a size.';
+  } else {
+    size = validateCatalogSize(row.size, product, `${fieldPrefix}-size`, issues);
+  }
+  if (!row.quantity.trim()) {
+    issues[`${fieldPrefix}-quantity`] = 'Enter a quantity.';
+  } else {
+    validateQuantity(row.quantity, `${fieldPrefix}-quantity`, issues);
+  }
+  if (!row.price.trim()) {
+    issues[`${fieldPrefix}-price`] = 'Enter a price.';
+  } else if (parseReceiptDecimal(row.price, 2) === undefined) {
+    issues[`${fieldPrefix}-price`] = 'Enter a non-negative price with up to two decimals.';
+  }
   const amounts = counterAmounts(row);
   if (row.amount.trim() && amounts.accepted === undefined) issues[`${fieldPrefix}-amount`] = 'Enter a non-negative amount with up to two decimals.';
   const { id, price, quantity, amount } = row;
@@ -234,14 +267,20 @@ function counterReview(draft: CounterDraft, issues: Issues) {
     const prefix = `item-${primary.id}`;
     const product = catalog ? catalogProduct(primary.description) : undefined;
     if (catalog && !product) issues[`${prefix}-description`] = 'Choose a Fung’s Garments product for Description.';
-    const description = product ?? primary.description;
-    const first = reviewCounterSize(primary, product, prefix, issues);
+    else if (!catalog && !primary.description.trim()) issues[`${prefix}-description`] = 'Enter a description.';
+    if (!primary.c.trim()) issues[`${prefix}-c`] = 'Enter C#.';
+    if (!primary.dr.trim()) issues[`${prefix}-dr`] = 'Enter DR#.';
+    const populatedExtras = extras.filter(counterSizeHasData);
+    const primaryIsPromotedBlank = populatedExtras.length > 0 && !counterSizeHasData(primary);
+    const first = primaryIsPromotedBlank
+      ? { id: primary.id, size: primary.size, quantity: primary.quantity, price: primary.price, amount: primary.amount, fieldPrefix: prefix, ...counterAmounts(primary) }
+      : reviewCounterSize(primary, product, catalog, prefix, issues);
     const { size, calculated, accepted, overridden } = first;
-    const item = { ...primary, description, size };
-    const sizes = extras.filter(counterSizeHasData).map((row) => reviewCounterSize(row, product, `counter-size-${row.id}`, issues));
+    const item = { ...primary, description: product ?? primary.description, size };
+    const sizes = populatedExtras.map((row) => reviewCounterSize(row, product, catalog, `counter-size-${row.id}`, issues));
     if (sizes.length > maxCounterExtraSizes) issues[`${prefix}-description`] = `A Counter product can hold up to ${maxCounterExtraSizes + 1} sizes.`;
-    const lines = sizes.length && !counterSizeHasData(primary) ? sizes : [first, ...sizes];
-    let receiptTotal = accepted;
+    const lines = primaryIsPromotedBlank ? sizes : [first, ...sizes];
+    let receiptTotal = primaryIsPromotedBlank ? undefined : accepted;
     for (const row of sizes) {
       if (row.accepted !== undefined) receiptTotal = (receiptTotal ?? 0n) + row.accepted;
     }

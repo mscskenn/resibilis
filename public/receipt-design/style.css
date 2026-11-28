@@ -128,7 +128,26 @@ input:not([type=file]):focus, select:focus { border-color: var(--focus); }
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2353426b' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 10px center; background-size: 17px;
 }
-#details-fields [aria-invalid=true], #item-editor [aria-invalid=true] { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+#details-fields [aria-invalid=true], #item-editor [aria-invalid=true] {
+  border-color: var(--danger);
+  background-color: #fff8f8;
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+.field-error-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--danger);
+  font-size: .82rem;
+  font-weight: 560;
+  line-height: 1.3;
+}
+.field-error-text .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
 
 .notice { padding: 10px 13px; margin-bottom: 13px; border: 1px solid #ccbae8; border-radius: 10px; background: var(--brand-wash); font-size: .94rem; overflow-wrap: anywhere; }
 .notice[data-kind=error] { background: #fff0f1; border-color: #e3aab2; color: #7b2331; }
@@ -269,9 +288,9 @@ input:not([type=file]):focus, select:focus { border-color: var(--focus); }
 .modal-head { border-bottom: 1px solid var(--line); }
 .modal-head p { margin-top: 4px; color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
 .modal-foot { border-top: 1px solid var(--line); justify-content: flex-end; flex-wrap: wrap; }
-#download-pdf[data-downloading] { opacity: 1; cursor: progress; }
-#download-pdf[data-downloading] [data-icon=download], .download-spinner { display: none; }
-#download-pdf[data-downloading] .download-spinner { display: block; }
+.button[data-downloading] { opacity: 1; cursor: progress; }
+.button[data-downloading] :is([data-icon], .icon), .download-spinner { display: none; }
+.button[data-downloading] .download-spinner { display: block; }
 .download-spinner {
   width: 17px; height: 17px; flex: none; border: 2px solid currentColor;
   border-inline-end-color: transparent; border-radius: 50%;

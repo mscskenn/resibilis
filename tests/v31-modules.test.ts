@@ -196,7 +196,7 @@ test('the previous two-up Counter PDFs still import their individual receipt num
   useVendoredPDFReader(context);
   const draft = createDraft('counter', new Date(2026, 10, 23));
   draft.details.company = 'CTG Garments';
-  draft.items = ['S', 'M'].map(size => ({ ...createItem(), description: 'Polo', size, quantity: '2', price: '3' }));
+  draft.items = ['S', 'M'].map(size => ({ ...createItem(), description: 'Polo', c: '0007', dr: '0008', size, quantity: '2', price: '3' }));
   const pdf = await prepareReceiptPdf(draft);
   const imported = await importReceipt(new File([await pdf.render(['C007', 'C008'])], 'counter.pdf'));
 

@@ -20,15 +20,15 @@ after(async () => { await pg?.close(); });
 function delivery() {
   const draft = createDraft('delivery', new Date(2026, 10, 23));
   draft.details.company = 'CTG Garments';
-  Object.assign(draft.stocks[0], { stock: '00042', c: '00123' });
-  Object.assign(draft.stocks[0].sizes[0], { size: 'M', quantity: '12' });
+  Object.assign(draft.stocks[0], { stock: '00042', c: '00123', dr: '00456' });
+  Object.assign(draft.stocks[0].sizes[0], { size: 'M', quantity: '12', sacks: '2' });
   return draft;
 }
 
 function counter() {
   const draft = createDraft('counter', new Date(2026, 10, 23));
   draft.details.company = 'CTG Garments';
-  draft.items = ['Office polo', 'Plain shirt'].map((description) => ({ ...createItem(), description, size: 'M', quantity: '2', price: '2.50', amount: '4.99' }));
+  draft.items = ['Office polo', 'Plain shirt'].map((description) => ({ ...createItem(), description, size: 'M', c: '00111', dr: '00222', quantity: '2', price: '2.50', amount: '4.99' }));
   return draft;
 }
 
@@ -120,7 +120,7 @@ test('moving a single Counter size to an added field replays a previously saved 
   const issued = await issueReceiptBatch(database, owner, draft, key);
   const oldUnit = {
     details: { company: 'CTG Garments', from: 'Joel Moscosa', date: '2026-11-23', receivedBy: '' },
-    description: 'Office polo', size: 'M', c: '', dr: '', quantity: '2', price: '2.5', amount: '4.99', calculatedAmount: '5.00',
+    description: 'Office polo', size: 'M', c: '00111', dr: '00222', quantity: '2', price: '2.5', amount: '4.99', calculatedAmount: '5.00',
   };
   const oldChecksum = (price: string) => createHash('sha256')
     .update(JSON.stringify({ type: 'counter', units: [{ ...oldUnit, price }] })).digest('hex');
@@ -151,7 +151,7 @@ test('a Counter draft with ten products issues and stores one number across cont
   const owner = await provisionReceiptOwner(database, 'test-owner-counter-contents', { delivery: 1n, counter: 12n });
   const draft = { ...counter(), singleReceipt: true as const };
   draft.items = Array.from({ length: 10 }, (_, index) => ({
-    ...createItem(), description: `Product ${index + 1}`, size: 'S', quantity: '1', price: '10',
+    ...createItem(), description: `Product ${index + 1}`, size: 'S', c: '00111', dr: '00222', quantity: '1', price: '10',
     sizes: Array.from({ length: 6 }, (_, line) => ({ id: randomUUID(), size: `Size ${line + 2}`, quantity: '1', price: '10', amount: '' })),
   }));
   const key = randomUUID();
@@ -162,7 +162,7 @@ test('a Counter draft with ten products issues and stores one number across cont
   const { rows } = await pg.query<{ total: string; products: number }>(`SELECT snapshot->>'amountTotal' AS total,
     jsonb_array_length(snapshot->'items') AS products FROM issued_receipts WHERE export_id = $1`, [result.id]);
   assert.deepEqual(rows, [{ total: '700.00', products: 10 }]);
-  draft.items.push({ ...createItem(), description: 'Over the limit' });
+  draft.items.push({ ...createItem(), description: 'Over the limit', size: 'S', c: '00111', dr: '00222', quantity: '1', price: '10' });
   await assert.rejects(issueReceiptBatch(database, owner, draft, randomUUID()), /10 products/);
   draft.items = draft.items.slice(0, 1);
   const next = await issueReceiptBatch(database, owner, draft, randomUUID());

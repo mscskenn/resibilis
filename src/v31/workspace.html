@@ -110,7 +110,7 @@
       <span class="confirmation-mark" data-icon="check" aria-hidden="true"></span>
       <h1 id="confirmation-title" tabindex="-1">Receipt saved</h1>
       <p class="confirmation-reference" id="confirmation-reference"></p>
-      <p class="confirmation-message">Your PDF download has started. You can find the saved copy in History.</p>
+      <p class="confirmation-message" id="confirmation-message">Your PDF download has started. You can find the saved copy in History.</p>
       <div class="confirmation-actions">
         <button type="button" class="button primary" id="new-receipt">New receipt</button>
         <button type="button" class="button secondary" data-open-history aria-haspopup="dialog" aria-controls="history-dialog">View history</button>
@@ -149,6 +149,9 @@
     <footer class="modal-foot">
       <button class="button secondary" type="button" id="retry-history" hidden>Retry saving</button>
       <a class="button secondary" id="open-pdf" target="_blank" rel="noopener"><span data-icon="external"></span>Open or print</a>
+      <button type="button" class="button secondary" id="share-siloed-pdf" hidden disabled>
+        <span data-icon="share"></span><span class="download-spinner" aria-hidden="true"></span><span id="share-siloed-pdf-label">Import to Siloed</span>
+      </button>
       <button type="button" class="button primary" id="download-pdf" disabled>
         <span data-icon="download"></span><span class="download-spinner" aria-hidden="true"></span><span id="download-pdf-label">Download PDF</span>
       </button>
